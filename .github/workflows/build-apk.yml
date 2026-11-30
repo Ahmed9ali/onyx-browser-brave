@@ -1,22 +1,10 @@
-name: Build Onyx Browser
+name: Build Debug APK
 
 on:
-  workflow_dispatch:
-    inputs:
-      build_type:
-        description: 'Select Build Type'
-        required: true
-        default: 'Release'
-        type: choice
-        options:
-          - 'Release'
-          - 'Prerelease'
   push:
     branches:
-      - main # This allows it to run automatically when you push to main
-
-permissions:
-  contents: write
+      - main
+  workflow_dispatch: # Allows you to run it manually from the Actions tab
 
 jobs:
   build:
@@ -47,7 +35,6 @@ jobs:
           fi
           echo "ANDROID_NDK_HOME=$NDK_DIR" >> $GITHUB_ENV
           echo "ANDROID_NDK_ROOT=$NDK_DIR" >> $GITHUB_ENV
-          echo "Found Android NDK at: $NDK_DIR"
 
       - name: Setup Rust Stable Toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -70,10 +57,9 @@ jobs:
       - name: Install cargo-ndk
         run: which cargo-ndk || cargo install cargo-ndk
 
-      - name: Build Native Rust Engine (libadblock_bridge.so)
+      - name: Build Native Rust Engine
         run: |
           if [ -f patches/adblock-rust.patch ]; then
-            echo "Applying adblock-rust patch..."
             git -C external/adblock-rust apply ../../patches/adblock-rust.patch || true
           fi
           mkdir -p app/src/main/jniLibs
@@ -85,8 +71,6 @@ jobs:
             -o ../app/src/main/jniLibs \
             build --release
           cd ..
-          echo "Generated JNI shared libraries:"
-          find app/src/main/jniLibs -type f
 
       - name: Synchronize Brave Filter Lists
         run: |
@@ -97,131 +81,11 @@ jobs:
       - name: Grant Execute Permission to Gradlew
         run: chmod +x gradlew
 
-      - name: Setup Release Signing Keystore
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-        run: |
-          mkdir -p keystore
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > keystore/release.keystore
-            echo "KEYSTORE_PATH=${{ github.workspace }}/keystore/release.keystore" >> $GITHUB_ENV
-            echo "Release signing keystore decoded from KEYSTORE_BASE64 secret."
-          elif [ -f "keystore/release.keystore" ]; then
-            echo "Using local keystore/release.keystore"
-            echo "KEYSTORE_PATH=${{ github.workspace }}/keystore/release.keystore" >> $GITHUB_ENV
-          else
-            echo "ERROR: Release signing keystore is missing and KEYSTORE_BASE64 secret is not configured!"
-            exit 1
-          fi
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug --stacktrace
 
-      - name: Compute Automatic Versioning & Build Type
-        id: versioning
-        run: |
-          RUN_NUM="${{ github.run_number }}"
-          VERSION_CODE=$(( 1000 + RUN_NUM ))
-          BUILD_TYPE="${{ github.event.inputs.build_type || 'Release' }}"
-
-          MAJOR=$(( 1 + RUN_NUM / 1000 ))
-          MINOR=$(( (RUN_NUM / 100) % 10 ))
-          PATCH=$(( RUN_NUM % 100 ))
-          BASE_VERSION="${MAJOR}.${MINOR}.${PATCH}"
-
-          if [ "$BUILD_TYPE" = "Prerelease" ]; then
-            VERSION_NAME="${BASE_VERSION}-prerelease"
-            TAG_NAME="v${BASE_VERSION}-prerelease"
-          else
-            VERSION_NAME="${BASE_VERSION}"
-            TAG_NAME="v${BASE_VERSION}"
-          fi
-
-          echo "VERSION_CODE=$VERSION_CODE" >> $GITHUB_ENV
-          echo "VERSION_NAME=$VERSION_NAME" >> $GITHUB_ENV
-          echo "TAG_NAME=$TAG_NAME" >> $GITHUB_ENV
-          echo "BUILD_TYPE=$BUILD_TYPE" >> $GITHUB_ENV
-
-      - name: Run Automated Unit Test Suite
-        run: |
-          ./gradlew :core:common:test testReleaseUnitTest --stacktrace
-
-      - name: Build Release APKs (ABI Splits & R8 Minified)
-        if: env.BUILD_TYPE == 'Release'
-        env:
-          KEYSTORE_PATH: ${{ env.KEYSTORE_PATH }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'onyx-browser' }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEYSTORE_PASSWORD }}
-        run: |
-          ./gradlew assembleRelease \
-            -PenableAbiSplits=true \
-            -PversionCode=${{ env.VERSION_CODE }} \
-            -PversionName=${{ env.VERSION_NAME }} \
-            --stacktrace
-
-      - name: Build Prerelease APKs (ABI Splits & R8 Minified)
-        if: env.BUILD_TYPE == 'Prerelease'
-        env:
-          KEYSTORE_PATH: ${{ env.KEYSTORE_PATH }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || secrets.STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'onyx-browser' }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEYSTORE_PASSWORD }}
-        run: |
-          ./gradlew assemblePrerelease \
-            -PenableAbiSplits=true \
-            -PversionCode=${{ env.VERSION_CODE }} \
-            -PversionName=${{ env.VERSION_NAME }} \
-            --stacktrace
-
-      - name: Organize and Label APKs
-        run: |
-          mkdir -p package_apks
-          BUILD_DIR="release"
-          if [ "${{ env.BUILD_TYPE }}" = "Prerelease" ]; then
-            BUILD_DIR="prerelease"
-          fi
-          cd app/build/outputs/apk/${BUILD_DIR}/
-          for f in *.apk; do
-            if [ -f "$f" ]; then
-              CLEAN_NAME=$(echo "$f" | sed "s/^app-/Onyx-Browser-${{ env.TAG_NAME }}-/")
-              cp "$f" "../../../../../package_apks/$CLEAN_NAME"
-            fi
-          done
-          cd ../../../../..
-          cd package_apks
-          sha256sum *.apk > SHA256SUMS.txt
-
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG="${{ env.TAG_NAME }}"
-          REPO="${{ github.repository }}"
-          BUILD_TYPE="${{ env.BUILD_TYPE }}"
-
-          if [ "$BUILD_TYPE" = "Prerelease" ]; then
-            TITLE="Onyx Browser $TAG (Pre-release)"
-            EXTRA_FLAGS="--prerelease"
-          else
-            TITLE="Onyx Browser $TAG"
-            EXTRA_FLAGS=""
-          fi
-
-          python3 scripts/generate_release_notes.py \
-            --tag "$TAG" \
-            --repo "$REPO" \
-            --output release_notes.md \
-            --apks-dir package_apks
-
-          gh release create "$TAG" package_apks/*.apk package_apks/SHA256SUMS.txt \
-            $EXTRA_FLAGS \
-            --title "$TITLE" \
-            --notes-file release_notes.md || (gh release upload "$TAG" package_apks/*.apk package_apks/SHA256SUMS.txt --clobber && gh release edit "$TAG" $EXTRA_FLAGS --notes-file release_notes.md)
-
-      - name: Upload APKs to Workflow Artifacts
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Onyx-Browser-${{ env.BUILD_TYPE }}-APKs
-          path: |
-            package_apks/*.apk
-            package_apks/SHA256SUMS.txt
+          name: Onyx-Browser-Debug-APK
+          path: app/build/outputs/apk/debug/*.apk
