@@ -40,6 +40,48 @@ class HomeScreenController(
     fun setup() {
         setupQuickActions()
         setupShortcuts()
+        setupPrivacyStats()
+    }
+
+    /** Brave-style "Privacy Stats" card: trackers & ads blocked, estimated data and time saved. */
+    private fun setupPrivacyStats() {
+        val home = binding.homeLayout
+        coroutineScope.launch {
+            preferences.blockedRequestsFlow.collectLatest { count ->
+                home.tvStatBlocked.text = formatCount(count)
+                home.tvStatData.text = formatBytes(count * BYTES_SAVED_PER_BLOCK)
+                home.tvStatTime.text = formatDuration(count * MILLIS_SAVED_PER_BLOCK)
+            }
+        }
+    }
+
+    private fun formatCount(n: Long): String = when {
+        n >= 1_000_000 -> String.format(java.util.Locale.US, "%.1fM", n / 1_000_000.0)
+        n >= 10_000 -> "${n / 1_000}K"
+        n >= 1_000 -> String.format(java.util.Locale.US, "%.1fK", n / 1_000.0)
+        else -> n.toString()
+    }
+
+    private fun formatBytes(bytes: Long): String = when {
+        bytes >= 1_000_000_000L -> String.format(java.util.Locale.US, "%.2f GB", bytes / 1_000_000_000.0)
+        bytes >= 1_000_000L -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1_000_000.0)
+        else -> "${bytes / 1_000} KB"
+    }
+
+    private fun formatDuration(millis: Long): String {
+        val seconds = millis / 1_000
+        return when {
+            seconds >= 86_400 -> "${seconds / 86_400}d"
+            seconds >= 3_600 -> "${seconds / 3_600}h"
+            seconds >= 60 -> "${seconds / 60}m"
+            else -> "${seconds}s"
+        }
+    }
+
+    private companion object {
+        // Rough per-request estimates (same ballpark Brave uses)
+        const val BYTES_SAVED_PER_BLOCK = 35_000L
+        const val MILLIS_SAVED_PER_BLOCK = 40L
     }
 
     fun setupShortcuts() {
@@ -192,14 +234,18 @@ class HomeScreenController(
         if (isIncognito) {
             home.ivBrandLogo.visibility = View.GONE
             home.tvTagline.visibility = View.GONE
+            home.statsCard.visibility = View.GONE
             home.incognitoHeader.visibility = View.VISIBLE
+            home.root.setBackgroundColor(0xFF121214.toInt())
             binding.ivIncognitoIndicator.visibility = View.VISIBLE
             binding.etUrl.hint = activity.getString(R.string.search_or_type_url)
             binding.etUrl.imeOptions = binding.etUrl.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         } else {
-            home.ivBrandLogo.visibility = View.VISIBLE
-            home.tvTagline.visibility = View.VISIBLE
+            home.ivBrandLogo.visibility = View.GONE
+            home.tvTagline.visibility = View.GONE
+            home.statsCard.visibility = View.VISIBLE
             home.incognitoHeader.visibility = View.GONE
+            home.root.setBackgroundResource(R.drawable.bg_home_wallpaper)
             binding.ivIncognitoIndicator.visibility = View.GONE
             binding.etUrl.hint = activity.getString(R.string.search_or_type_url)
             binding.etUrl.imeOptions = binding.etUrl.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING.inv()

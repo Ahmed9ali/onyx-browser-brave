@@ -63,5 +63,12 @@
     <!-- History Screen Colors — Dark mode -->
     <color name="history_icon_placeholder_bg">#2C2D30</color>
     <color name="history_icon_placeholder_tint">#E8EAED</color>
+    <color name="home_card_bg">#CC24262B</color>
+    <color name="home_shortcut_circle_bg">#3A3C42</color>
+    <color name="home_stat_orange">#FF7654</color>
+    <color name="home_stat_blue">#A0A5EF</color>
+    <color name="home_wallpaper_start">#070B1A</color>
+    <color name="home_wallpaper_center">#10204A</color>
+    <color name="home_wallpaper_end">#0B1226</color>
 </resources>
 

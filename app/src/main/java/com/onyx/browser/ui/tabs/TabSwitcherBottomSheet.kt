@@ -79,6 +79,10 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
@@ -105,6 +109,7 @@ import com.onyx.browser.ui.theme.AccentColorManager
 import com.onyx.browser.ui.theme.OnyxTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -252,6 +257,31 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
         val currentGroups = if (isViewingIncognito) incognitoTabGroups else tabGroups
         val prefs = remember { BrowserPreferences.getInstance(context) }
 
+        // Drag-to-reorder / drag-to-merge state for the main grid
+        val gridState = rememberLazyGridState()
+        val dragScope = rememberCoroutineScope()
+        val haptic = LocalHapticFeedback.current
+        val density = LocalDensity.current
+        val dragState = remember(gridState) {
+            TabGridDragState(
+                gridState = gridState,
+                scope = dragScope,
+                edgeScrollZonePx = with(density) { 72.dp.toPx() },
+                maxScrollStepPx = with(density) { 18.dp.toPx() },
+                movedThresholdPx = with(density) { 10.dp.toPx() },
+                outsideSlackPx = 0f,
+                allowDropOutside = false,
+                canMerge = { dragged, _ -> !isGroupGridKey(dragged) },
+                performHaptic = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+            )
+        }
+        LaunchedEffect(dragState.holdLocalOrder) {
+            if (dragState.holdLocalOrder) {
+                delay(500)
+                dragState.releaseLocalOrder()
+            }
+        }
+
         var overflowMenuExpanded by remember { mutableStateOf(false) }
         var selectedTabForMenu by remember { mutableStateOf<TabItem?>(null) }
         var selectedTabForMoveGroup by remember { mutableStateOf<TabItem?>(null) }
@@ -393,16 +423,61 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                         }
                     }
 
-                    val ungroupedTabs = remember(currentTabs, visibleGroups, isIncognitoLocked) {
-                        if (isIncognitoLocked) {
-                            currentTabs
-                        } else {
-                            val validGroupIds = visibleGroups.map { it.id }.toSet()
-                            currentTabs.filter { it.groupId == null || it.groupId !in validGroupIds }
+                    val validGroupIds = visibleGroups.map { it.id }.toSet()
+                    val tabMap = remember(currentTabs) { currentTabs.associateBy { it.id } }
+                    // One mixed list like Brave: a group sits where its first tab sits.
+                    val gridKeys = remember(currentTabs, validGroupIds) {
+                        val seenGroups = HashSet<String>()
+                        val keys = ArrayList<String>()
+                        for (tab in currentTabs) {
+                            val gid = tab.groupId
+                            if (gid != null && gid in validGroupIds) {
+                                if (seenGroups.add(gid)) keys.add(groupGridKey(gid))
+                            } else {
+                                keys.add(tab.id)
+                            }
                         }
+                        keys as List<String>
                     }
 
                     val hasVisibleContent = currentTabs.isNotEmpty()
+
+                    dragState.sourceKeys = gridKeys
+                    dragState.onLongPress = { key ->
+                        if (!isDismissing) {
+                            if (isGroupGridKey(key)) {
+                                groupMap[groupIdFromGridKey(key)]?.let { selectedGroupForOptions = it }
+                            } else {
+                                tabMap[key as String]?.let { tab ->
+                                    val locked = tab.isIncognito && prefs.isBiometricIncognitoEnabled && !tabManager.isIncognitoUnlocked
+                                    if (!locked) selectedTabForMenu = tab
+                                }
+                            }
+                        }
+                    }
+                    dragState.onMerge = { dragged, target ->
+                        if (!isDismissing) {
+                            val draggedId = dragged as String
+                            if (isGroupGridKey(target)) {
+                                tabManager.addTabToGroupAtEnd(draggedId, groupIdFromGridKey(target))
+                            } else {
+                                tabManager.mergeTabsIntoNewGroup(draggedId, target as String)
+                            }
+                            refreshTabsList()
+                        }
+                    }
+                    dragState.onCommitOrder = { keys ->
+                        val flat = ArrayList<String>()
+                        keys.forEach { k ->
+                            if (isGroupGridKey(k)) {
+                                val gid = groupIdFromGridKey(k)
+                                currentTabs.filter { it.groupId == gid }.forEach { flat.add(it.id) }
+                            } else {
+                                flat.add(k as String)
+                            }
+                        }
+                        tabManager.applyTabOrder(flat, isViewingIncognito)
+                    }
 
                     if (!hasVisibleContent) {
                         EmptyTabsView(
@@ -411,90 +486,106 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                             onOpenArchived = { showArchivedSheet = true }
                         )
                     } else {
+                        val displayKeys = if (dragState.useLocalOrder) dragState.order.toList() else gridKeys
+                        val ringColor = MaterialTheme.colorScheme.primary
+                        val cardCornerPx = with(LocalDensity.current) { 18.dp.toPx() }
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(spanCount),
+                            state = gridState,
                             contentPadding = PaddingValues(12.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
+                                .then(if (isIncognitoLocked) Modifier else Modifier.tabGridDrag(dragState))
                         ) {
-                            items(visibleGroups, key = { "group_card_${it.id}" }) { group ->
-                                val groupTabs = remember(currentTabs, group.id) {
-                                    currentTabs.filter { it.groupId == group.id }
-                                }
-                                val isGroupActive = remember(groupTabs, activeTab?.id) {
-                                    groupTabs.any { it.id == activeTab?.id }
-                                }
-                                TabGroupCard(
-                                    group = group,
-                                    groupTabs = groupTabs,
-                                    isGroupActive = isGroupActive,
-                                    snapshotRevision = rev,
-                                    onGroupClick = {
-                                        openedGroupId = group.id
-                                    },
-                                    onGroupColorClick = {
-                                        groupForColorPicker = group
-                                    },
-                                    onGroupOptionsClick = {
-                                        selectedGroupForOptions = group
-                                    },
-                                    onCloseGroup = {
-                                        if (isDismissing) return@TabGroupCard
-                                        val closedCount = tabManager.closeTabGroup(group.id, closeTabs = true)
-                                        if (closedCount > 0) {
-                                            val batch = tabManager.peekLastClosedBatch(isViewingIncognito)
-                                            if (batch != null) {
-                                                showUndoToastForBatch(batch)
-                                            }
-                                        }
-                                        refreshTabsList()
-                                    }
-                                )
-                            }
+                            items(displayKeys, key = { it }) { key ->
+                                val itemModifier = Modifier
+                                    .then(if (dragState.draggingKey == key) Modifier else Modifier.animateItem())
+                                    .tabDragVisual(key, dragState, ringColor, cardCornerPx)
 
-                            items(ungroupedTabs, key = { it.id }) { tab ->
-                                val isLocked = tab.isIncognito && prefs.isBiometricIncognitoEnabled && !tabManager.isIncognitoUnlocked
-                                val isActive = tab.id == activeTab?.id
-                                val snapshot = remember(tab.id, isLocked, rev) {
-                                    if (isLocked) null else tabManager.getSnapshot(tab.id)
-                                }
-
-                                TabCard(
-                                    tab = tab,
-                                    group = null,
-                                    isActive = isActive,
-                                    isLocked = isLocked,
-                                    snapshot = snapshot,
-                                    onTabClick = {
-                                        if (isDismissing) return@TabCard
-                                        if (isLocked) {
-                                            promptBiometricAuth {
-                                                isDismissing = true
-                                                tabManager.selectTab(tab)
-                                                onTabSelected(tab)
-                                                dismissAllowingStateLoss()
+                                if (isGroupGridKey(key)) {
+                                    val groupId = groupIdFromGridKey(key)
+                                    val group = groupMap[groupId]
+                                    if (group != null) {
+                                        val groupTabs = remember(currentTabs, groupId) {
+                                            currentTabs.filter { it.groupId == groupId }
+                                        }
+                                        val isGroupActive = remember(groupTabs, activeTab?.id) {
+                                            groupTabs.any { it.id == activeTab?.id }
+                                        }
+                                        TabGroupCard(
+                                            modifier = itemModifier,
+                                            longClickEnabled = false,
+                                            group = group,
+                                            groupTabs = groupTabs,
+                                            isGroupActive = isGroupActive,
+                                            snapshotRevision = rev,
+                                            onGroupClick = {
+                                                openedGroupId = group.id
+                                            },
+                                            onGroupColorClick = {
+                                                groupForColorPicker = group
+                                            },
+                                            onGroupOptionsClick = {
+                                                selectedGroupForOptions = group
+                                            },
+                                            onCloseGroup = {
+                                                if (isDismissing) return@TabGroupCard
+                                                val closedCount = tabManager.closeTabGroup(group.id, closeTabs = true)
+                                                if (closedCount > 0) {
+                                                    val batch = tabManager.peekLastClosedBatch(isViewingIncognito)
+                                                    if (batch != null) {
+                                                        showUndoToastForBatch(batch)
+                                                    }
+                                                }
+                                                refreshTabsList()
                                             }
-                                        } else {
-                                            isDismissing = true
-                                            tabManager.selectTab(tab)
-                                            onTabSelected(tab)
-                                            dismissAllowingStateLoss()
-                                        }
-                                    },
-                                    onTabLongClick = {
-                                        if (!isDismissing && !isLocked) {
-                                            selectedTabForMenu = tab
-                                        }
-                                    },
-                                    onCloseClick = {
-                                        if (isDismissing) return@TabCard
-                                        tabManager.closeTab(tab)
-                                        showUndoToastForTab(tab)
+                                        )
                                     }
-                                )
+                                } else {
+                                    val tab = tabMap[key as String]
+                                    if (tab != null) {
+                                        val isLocked = tab.isIncognito && prefs.isBiometricIncognitoEnabled && !tabManager.isIncognitoUnlocked
+                                        val isActive = tab.id == activeTab?.id
+                                        val snapshot = remember(tab.id, isLocked, rev) {
+                                            if (isLocked) null else tabManager.getSnapshot(tab.id)
+                                        }
+
+                                        TabCard(
+                                            modifier = itemModifier,
+                                            longClickEnabled = false,
+                                            tab = tab,
+                                            group = null,
+                                            isActive = isActive,
+                                            isLocked = isLocked,
+                                            snapshot = snapshot,
+                                            onTabClick = {
+                                                if (isDismissing) return@TabCard
+                                                if (isLocked) {
+                                                    promptBiometricAuth {
+                                                        isDismissing = true
+                                                        tabManager.selectTab(tab)
+                                                        onTabSelected(tab)
+                                                        dismissAllowingStateLoss()
+                                                    }
+                                                } else {
+                                                    isDismissing = true
+                                                    tabManager.selectTab(tab)
+                                                    onTabSelected(tab)
+                                                    dismissAllowingStateLoss()
+                                                }
+                                            },
+                                            onTabLongClick = {},
+                                            onCloseClick = {
+                                                if (isDismissing) return@TabCard
+                                                tabManager.closeTab(tab)
+                                                showUndoToastForTab(tab)
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -573,6 +664,14 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                             onTabSelected(newTab)
                             dismissAllowingStateLoss()
                         }
+                    },
+                    onReorderTabs = { orderedIds ->
+                        tabManager.applyGroupTabOrder(openedGroup.id, orderedIds)
+                        refreshTabsList()
+                    },
+                    onDragTabOut = { tab ->
+                        tabManager.removeTabFromGroupKeepPlace(tab.id)
+                        refreshTabsList()
                     }
                 )
             }
@@ -1089,7 +1188,9 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
         onGroupClick: () -> Unit,
         onGroupColorClick: () -> Unit = {},
         onGroupOptionsClick: () -> Unit,
-        onCloseGroup: () -> Unit
+        onCloseGroup: () -> Unit,
+        modifier: Modifier = Modifier,
+        longClickEnabled: Boolean = true
     ) {
         val accentColor = MaterialTheme.colorScheme.primary
         val groupColor = parseHexColor(group.colorHex, Color(0xFF8AB4F8))
@@ -1117,7 +1218,7 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
         }
 
         Box(
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxWidth()
                 .height(230.dp)
                 .onSizeChanged { size ->
@@ -1210,9 +1311,9 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                         onClick = {
                             if (!isDismissingGroup) onGroupClick()
                         },
-                        onLongClick = {
-                            if (!isDismissingGroup) onGroupOptionsClick()
-                        }
+                        onLongClick = if (longClickEnabled) {
+                            { if (!isDismissingGroup) onGroupOptionsClick() }
+                        } else null
                     )
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -1373,9 +1474,40 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
         onTabClick: (TabItem) -> Unit,
         onTabLongClick: (TabItem) -> Unit,
         onCloseTabClick: (TabItem) -> Unit,
-        onAddTabInGroup: () -> Unit
+        onAddTabInGroup: () -> Unit,
+        onReorderTabs: (List<String>) -> Unit,
+        onDragTabOut: (TabItem) -> Unit
     ) {
         BackHandler(onBack = onBack)
+
+        // Drag to reorder inside the group; drag outside the grid and release to remove from the group
+        val previewGridState = rememberLazyGridState()
+        val previewDragScope = rememberCoroutineScope()
+        val previewHaptic = LocalHapticFeedback.current
+        val previewDensity = LocalDensity.current
+        val dragState = remember(previewGridState) {
+            TabGridDragState(
+                gridState = previewGridState,
+                scope = previewDragScope,
+                edgeScrollZonePx = with(previewDensity) { 72.dp.toPx() },
+                maxScrollStepPx = with(previewDensity) { 18.dp.toPx() },
+                movedThresholdPx = with(previewDensity) { 10.dp.toPx() },
+                outsideSlackPx = with(previewDensity) { 24.dp.toPx() },
+                allowDropOutside = true,
+                canMerge = { _, _ -> false },
+                performHaptic = { previewHaptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+            )
+        }
+        LaunchedEffect(dragState.holdLocalOrder) {
+            if (dragState.holdLocalOrder) {
+                delay(500)
+                dragState.releaseLocalOrder()
+            }
+        }
+        dragState.sourceKeys = groupTabs.map { it.id }
+        dragState.onLongPress = { key -> groupTabs.firstOrNull { it.id == key }?.let(onTabLongClick) }
+        dragState.onCommitOrder = { keys -> onReorderTabs(keys.map { it as String }) }
+        dragState.onDropOutside = { key -> groupTabs.firstOrNull { it.id == key }?.let(onDragTabOut) }
 
         val groupColor = parseHexColor(group.colorHex, Color(0xFF8AB4F8))
         val isDark = isSystemInDarkTheme()
@@ -1491,35 +1623,69 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                                 )
                             }
                         } else {
-                            LazyVerticalGrid(
-                                columns = GridCells.Fixed(spanCount),
-                                contentPadding = PaddingValues(
-                                    start = 14.dp,
-                                    end = 14.dp,
-                                    top = 6.dp,
-                                    bottom = 92.dp
-                                ),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            val previewKeys = if (dragState.useLocalOrder) dragState.order.toList() else groupTabs.map { it.id }
+                            val previewTabById = groupTabs.associateBy { it.id }
+                            val previewCornerPx = with(LocalDensity.current) { 18.dp.toPx() }
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)
                             ) {
-                                items(groupTabs, key = { "preview_${it.id}" }) { tab ->
-                                    val isActive = tab.id == activeTabId
-                                    val snapshot = remember(tab.id, snapshotRevision) {
-                                        tabManager.getSnapshot(tab.id)
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(spanCount),
+                                    state = previewGridState,
+                                    contentPadding = PaddingValues(
+                                        start = 14.dp,
+                                        end = 14.dp,
+                                        top = 6.dp,
+                                        bottom = 92.dp
+                                    ),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .tabGridDrag(dragState)
+                                ) {
+                                    items(previewKeys, key = { it }) { key ->
+                                        val tab = previewTabById[key as String]
+                                        if (tab != null) {
+                                            val itemModifier = Modifier
+                                                .then(if (dragState.draggingKey == key) Modifier else Modifier.animateItem())
+                                                .tabDragVisual(key, dragState, groupColor, previewCornerPx)
+                                            val isActive = tab.id == activeTabId
+                                            val snapshot = remember(tab.id, snapshotRevision) {
+                                                tabManager.getSnapshot(tab.id)
+                                            }
+                                            TabCard(
+                                                modifier = itemModifier,
+                                                longClickEnabled = false,
+                                                tab = tab,
+                                                group = null,
+                                                isActive = isActive,
+                                                isLocked = false,
+                                                snapshot = snapshot,
+                                                onTabClick = { onTabClick(tab) },
+                                                onTabLongClick = {},
+                                                onCloseClick = { onCloseTabClick(tab) }
+                                            )
+                                        }
                                     }
-                                    TabCard(
-                                        tab = tab,
-                                        group = null,
-                                        isActive = isActive,
-                                        isLocked = false,
-                                        snapshot = snapshot,
-                                        onTabClick = { onTabClick(tab) },
-                                        onTabLongClick = { onTabLongClick(tab) },
-                                        onCloseClick = { onCloseTabClick(tab) }
-                                    )
+                                }
+                                if (dragState.isOutside) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.inverseSurface,
+                                        modifier = Modifier
+                                            .align(Alignment.TopCenter)
+                                            .padding(top = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Release to remove from group",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.inverseOnSurface,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1848,7 +2014,9 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
         snapshot: Bitmap?,
         onTabClick: () -> Unit,
         onTabLongClick: () -> Unit,
-        onCloseClick: () -> Unit
+        onCloseClick: () -> Unit,
+        modifier: Modifier = Modifier,
+        longClickEnabled: Boolean = true
     ) {
         val accentColor = MaterialTheme.colorScheme.primary
         val groupColor = group?.let { parseHexColor(it.colorHex, accentColor) }
@@ -1887,7 +2055,7 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
         }
 
         Box(
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxWidth()
                 .height(230.dp)
                 .onSizeChanged { size ->
@@ -1996,9 +2164,9 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                         onClick = {
                             if (!isDismissingTab) onTabClick()
                         },
-                        onLongClick = {
-                            if (!isDismissingTab) onTabLongClick()
-                        }
+                        onLongClick = if (longClickEnabled) {
+                            { if (!isDismissingTab) onTabLongClick() }
+                        } else null
                     )
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {

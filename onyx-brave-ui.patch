@@ -1,0 +1,1410 @@
+diff -ruN a/app/src/main/java/com/onyx/browser/ui/browser/HomeScreenController.kt b/app/src/main/java/com/onyx/browser/ui/browser/HomeScreenController.kt
+--- a/app/src/main/java/com/onyx/browser/ui/browser/HomeScreenController.kt	2026-12-01 07:33:55.638946480 +0000
++++ b/app/src/main/java/com/onyx/browser/ui/browser/HomeScreenController.kt	2026-12-01 07:33:55.738594085 +0000
+@@ -40,6 +40,48 @@
+     fun setup() {
+         setupQuickActions()
+         setupShortcuts()
++        setupPrivacyStats()
++    }
++
++    /** Brave-style "Privacy Stats" card: trackers & ads blocked, estimated data and time saved. */
++    private fun setupPrivacyStats() {
++        val home = binding.homeLayout
++        coroutineScope.launch {
++            preferences.blockedRequestsFlow.collectLatest { count ->
++                home.tvStatBlocked.text = formatCount(count)
++                home.tvStatData.text = formatBytes(count * BYTES_SAVED_PER_BLOCK)
++                home.tvStatTime.text = formatDuration(count * MILLIS_SAVED_PER_BLOCK)
++            }
++        }
++    }
++
++    private fun formatCount(n: Long): String = when {
++        n >= 1_000_000 -> String.format(java.util.Locale.US, "%.1fM", n / 1_000_000.0)
++        n >= 10_000 -> "${n / 1_000}K"
++        n >= 1_000 -> String.format(java.util.Locale.US, "%.1fK", n / 1_000.0)
++        else -> n.toString()
++    }
++
++    private fun formatBytes(bytes: Long): String = when {
++        bytes >= 1_000_000_000L -> String.format(java.util.Locale.US, "%.2f GB", bytes / 1_000_000_000.0)
++        bytes >= 1_000_000L -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1_000_000.0)
++        else -> "${bytes / 1_000} KB"
++    }
++
++    private fun formatDuration(millis: Long): String {
++        val seconds = millis / 1_000
++        return when {
++            seconds >= 86_400 -> "${seconds / 86_400}d"
++            seconds >= 3_600 -> "${seconds / 3_600}h"
++            seconds >= 60 -> "${seconds / 60}m"
++            else -> "${seconds}s"
++        }
++    }
++
++    private companion object {
++        // Rough per-request estimates (same ballpark Brave uses)
++        const val BYTES_SAVED_PER_BLOCK = 35_000L
++        const val MILLIS_SAVED_PER_BLOCK = 40L
+     }
+ 
+     fun setupShortcuts() {
+@@ -192,14 +234,18 @@
+         if (isIncognito) {
+             home.ivBrandLogo.visibility = View.GONE
+             home.tvTagline.visibility = View.GONE
++            home.statsCard.visibility = View.GONE
+             home.incognitoHeader.visibility = View.VISIBLE
++            home.root.setBackgroundColor(0xFF121214.toInt())
+             binding.ivIncognitoIndicator.visibility = View.VISIBLE
+             binding.etUrl.hint = activity.getString(R.string.search_or_type_url)
+             binding.etUrl.imeOptions = binding.etUrl.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+         } else {
+-            home.ivBrandLogo.visibility = View.VISIBLE
+-            home.tvTagline.visibility = View.VISIBLE
++            home.ivBrandLogo.visibility = View.GONE
++            home.tvTagline.visibility = View.GONE
++            home.statsCard.visibility = View.VISIBLE
+             home.incognitoHeader.visibility = View.GONE
++            home.root.setBackgroundResource(R.drawable.bg_home_wallpaper)
+             binding.ivIncognitoIndicator.visibility = View.GONE
+             binding.etUrl.hint = activity.getString(R.string.search_or_type_url)
+             binding.etUrl.imeOptions = binding.etUrl.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING.inv()
+diff -ruN a/app/src/main/java/com/onyx/browser/ui/browser/TabCoordinator.kt b/app/src/main/java/com/onyx/browser/ui/browser/TabCoordinator.kt
+--- a/app/src/main/java/com/onyx/browser/ui/browser/TabCoordinator.kt	2026-12-01 07:33:55.640167913 +0000
++++ b/app/src/main/java/com/onyx/browser/ui/browser/TabCoordinator.kt	2026-12-01 07:33:55.739470006 +0000
+@@ -1168,6 +1168,104 @@
+         }
+     }
+ 
++    // ── Drag & drop ordering / merging (tab switcher) ────────────────────────
++
++    /**
++     * Applies a new order to the visible tabs. [orderedIds] may be partial; tabs not listed keep
++     * their relative order after the listed ones.
++     */
++    fun applyTabOrder(orderedIds: List<String>, isIncognito: Boolean) {
++        val flow = if (isIncognito) _incognitoTabs else _normalTabs
++        val current = flow.value
++        val byId = current.associateBy { it.id }
++        val listed = orderedIds.distinct().mapNotNull { byId[it] }
++        val listedIds = listed.map { it.id }.toSet()
++        val reordered = (listed + current.filter { it.id !in listedIds })
++            .mapIndexed { index, tab -> if (tab.position != index) tab.copy(position = index) else tab }
++        if (reordered == current) return
++
++        flow.value = reordered
++        _activeTab.value?.let { active ->
++            reordered.firstOrNull { it.id == active.id }?.let { setActiveTab(it) }
++        }
++        if (!isIncognito) {
++            val changed = reordered.filter { updated -> byId[updated.id]?.position != updated.position }
++            coroutineScope.launch(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
++                changed.forEach { database.tabDao().updateTab(it) }
++            }
++        }
++    }
++
++    /** Re-orders the tabs of one group among the slots that group already occupies. */
++    fun applyGroupTabOrder(groupId: String, orderedTabIds: List<String>) {
++        val isIncognito = isIncognitoGroup(groupId)
++        val current = if (isIncognito) _incognitoTabs.value else _normalTabs.value
++        val groupTabs = current.filter { it.groupId == groupId }
++        if (groupTabs.size < 2) return
++        val byId = groupTabs.associateBy { it.id }
++        val newGroupOrder = orderedTabIds.distinct().mapNotNull { byId[it] }.toMutableList()
++        groupTabs.forEach { if (it !in newGroupOrder) newGroupOrder.add(it) }
++        var next = 0
++        val merged = current.map { tab ->
++            if (tab.groupId == groupId) newGroupOrder[next++] else tab
++        }
++        applyTabOrder(merged.map { it.id }, isIncognito)
++    }
++
++    private fun placeTabAfter(tabId: String, anchorTabId: String, isIncognito: Boolean) {
++        val list = (if (isIncognito) _incognitoTabs.value else _normalTabs.value).toMutableList()
++        val from = list.indexOfFirst { it.id == tabId }
++        if (from < 0) return
++        val tab = list.removeAt(from)
++        val anchor = list.indexOfFirst { it.id == anchorTabId }
++        if (anchor < 0) {
++            list.add(from.coerceAtMost(list.size), tab)
++        } else {
++            list.add(anchor + 1, tab)
++        }
++        applyTabOrder(list.map { it.id }, isIncognito)
++    }
++
++    /** Drop a tab onto an existing group: joins it and sits right after the group's last tab. */
++    fun addTabToGroupAtEnd(tabId: String, groupId: String) {
++        val tab = getTabById(tabId) ?: return
++        if (tab.groupId == groupId) return
++        if (getGroupById(groupId) == null) return
++        if (tab.isIncognito != isIncognitoGroup(groupId)) return
++        val list = if (tab.isIncognito) _incognitoTabs.value else _normalTabs.value
++        val anchorId = list.lastOrNull { it.groupId == groupId && it.id != tabId }?.id
++        assignTabToGroup(tabId, groupId)
++        if (anchorId != null) placeTabAfter(tabId, anchorId, tab.isIncognito)
++    }
++
++    /** Drop a tab onto another tab: both go into a brand new group that takes the target's slot. */
++    fun mergeTabsIntoNewGroup(draggedTabId: String, targetTabId: String): TabGroupItem? {
++        val dragged = getTabById(draggedTabId) ?: return null
++        val target = getTabById(targetTabId) ?: return null
++        if (dragged.id == target.id || dragged.isIncognito != target.isIncognito) return null
++        val isIncognito = target.isIncognito
++        val existing = if (isIncognito) _incognitoTabGroups.value else _tabGroups.value
++        val color = TabGroupItem.GROUP_COLORS[existing.size % TabGroupItem.GROUP_COLORS.size]
++        val group = createTabGroup(
++            title = "Tab Group",
++            colorHex = color,
++            initialTabIds = listOf(target.id, dragged.id),
++            isIncognito = isIncognito
++        )
++        placeTabAfter(dragged.id, target.id, isIncognito)
++        return group
++    }
++
++    /** Drag a tab out of its group: it becomes a normal tab placed right after the group. */
++    fun removeTabFromGroupKeepPlace(tabId: String) {
++        val tab = getTabById(tabId) ?: return
++        val groupId = tab.groupId ?: return
++        val list = if (tab.isIncognito) _incognitoTabs.value else _normalTabs.value
++        val anchorId = list.lastOrNull { it.groupId == groupId && it.id != tabId }?.id
++        assignTabToGroup(tabId, null)
++        if (anchorId != null) placeTabAfter(tabId, anchorId, tab.isIncognito)
++    }
++
+     fun ungroupAllInGroup(groupId: String) {
+         if (isIncognitoGroup(groupId)) {
+             _incognitoTabs.value = _incognitoTabs.value.map { tab ->
+diff -ruN a/app/src/main/java/com/onyx/browser/ui/tabs/GridReorder.kt b/app/src/main/java/com/onyx/browser/ui/tabs/GridReorder.kt
+--- a/app/src/main/java/com/onyx/browser/ui/tabs/GridReorder.kt	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/java/com/onyx/browser/ui/tabs/GridReorder.kt	2026-12-01 07:33:55.759289704 +0000
+@@ -0,0 +1,330 @@
++package com.onyx.browser.ui.tabs
++
++import androidx.compose.foundation.gestures.awaitEachGesture
++import androidx.compose.foundation.gestures.awaitFirstDown
++import androidx.compose.foundation.gestures.scrollBy
++import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
++import androidx.compose.foundation.lazy.grid.LazyGridState
++import androidx.compose.runtime.Stable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateListOf
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.setValue
++import androidx.compose.runtime.withFrameNanos
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.drawWithContent
++import androidx.compose.ui.geometry.CornerRadius
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.drawscope.Stroke
++import androidx.compose.ui.graphics.graphicsLayer
++import androidx.compose.ui.input.pointer.AwaitPointerEventScope
++import androidx.compose.ui.input.pointer.PointerEventPass
++import androidx.compose.ui.input.pointer.PointerInputChange
++import androidx.compose.ui.input.pointer.pointerInput
++import androidx.compose.ui.unit.IntSize
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.zIndex
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.isActive
++import kotlinx.coroutines.launch
++import kotlin.math.abs
++
++/**
++ * Brave-style drag handling for the tab grids.
++ *
++ *  - Long-press a card and drag: the card follows the finger and the other cards make room (reorder).
++ *  - Hold the dragged card over the CENTRE of another card and release: merge
++ *    (tab on tab = new group, tab on group = add to group).
++ *  - Long-press and release without moving: reports [onLongPress] so the usual options menu still works.
++ *
++ * Grid items must use stable keys. The helper only deals in keys; the caller maps them back to tabs/groups.
++ */
++internal const val GROUP_KEY_PREFIX = "group_card_"
++
++internal fun groupGridKey(groupId: String): String = GROUP_KEY_PREFIX + groupId
++
++internal fun isGroupGridKey(key: Any?): Boolean = (key as? String)?.startsWith(GROUP_KEY_PREFIX) == true
++
++internal fun groupIdFromGridKey(key: Any): String = (key as String).removePrefix(GROUP_KEY_PREFIX)
++
++@Stable
++internal class TabGridDragState(
++    private val gridState: LazyGridState,
++    private val scope: CoroutineScope,
++    private val edgeScrollZonePx: Float,
++    private val maxScrollStepPx: Float,
++    private val movedThresholdPx: Float,
++    private val outsideSlackPx: Float,
++    private val allowDropOutside: Boolean,
++    private val canMerge: (dragged: Any, target: Any) -> Boolean,
++    private val performHaptic: () -> Unit
++) {
++    /** Local, live order of grid keys while dragging (and briefly after the drop). */
++    val order = mutableStateListOf<Any>()
++
++    /** Latest order coming from the data layer. Assigned by the caller on every composition. */
++    var sourceKeys: List<Any> = emptyList()
++
++    var draggingKey by mutableStateOf<Any?>(null)
++        private set
++    var mergeTargetKey by mutableStateOf<Any?>(null)
++        private set
++    var isOutside by mutableStateOf(false)
++        private set
++    var holdLocalOrder by mutableStateOf(false)
++        private set
++
++    private var pointer by mutableStateOf(Offset.Zero)
++    private var grabOffset = Offset.Zero
++    private var startPointer = Offset.Zero
++    private var areaSize = IntSize.Zero
++    private var reordered = false
++    private var autoScrollJob: Job? = null
++
++    var onLongPress: (Any) -> Unit = {}
++    var onMerge: (dragged: Any, target: Any) -> Unit = { _, _ -> }
++    var onCommitOrder: (List<Any>) -> Unit = {}
++    var onDropOutside: (Any) -> Unit = {}
++
++    /** True while the grid should render [order] instead of the data layer's order. */
++    val useLocalOrder: Boolean
++        get() = draggingKey != null || holdLocalOrder
++
++    fun releaseLocalOrder() {
++        if (draggingKey == null) holdLocalOrder = false
++    }
++
++    // ── hit testing ─────────────────────────────────────────────────────────
++
++    private fun itemAt(p: Offset, exclude: Any? = null): LazyGridItemInfo? =
++        gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
++            info.key != exclude &&
++                p.x >= info.offset.x && p.x <= info.offset.x + info.size.width &&
++                p.y >= info.offset.y && p.y <= info.offset.y + info.size.height
++        }
++
++    private fun infoFor(key: Any): LazyGridItemInfo? =
++        gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
++
++    /** How far the dragged card has to be translated from its current grid slot to sit under the finger. */
++    fun translationFor(key: Any): Offset {
++        if (key != draggingKey) return Offset.Zero
++        val info = infoFor(key) ?: return Offset.Zero
++        return pointer - grabOffset - Offset(info.offset.x.toFloat(), info.offset.y.toFloat())
++    }
++
++    // ── gesture callbacks ───────────────────────────────────────────────────
++
++    fun onDragStart(position: Offset, size: IntSize): Boolean {
++        val hit = itemAt(position) ?: return false
++        areaSize = size
++        order.clear()
++        order.addAll(sourceKeys)
++        if (hit.key !in order) return false
++        grabOffset = position - Offset(hit.offset.x.toFloat(), hit.offset.y.toFloat())
++        pointer = position
++        startPointer = position
++        reordered = false
++        mergeTargetKey = null
++        isOutside = false
++        holdLocalOrder = true
++        draggingKey = hit.key
++        performHaptic()
++        startAutoScroll()
++        return true
++    }
++
++    fun onDrag(delta: Offset, size: IntSize) {
++        if (draggingKey == null) return
++        areaSize = size
++        pointer += delta
++        updateHover()
++    }
++
++    fun onDragEnd() {
++        val key = draggingKey ?: return
++        autoScrollJob?.cancel()
++        val merge = mergeTargetKey
++        val outside = isOutside
++        val movedFar = (pointer - startPointer).getDistance() > movedThresholdPx
++        val didReorder = reordered
++        val finalOrder = order.toList()
++
++        draggingKey = null
++        mergeTargetKey = null
++        isOutside = false
++        reordered = false
++
++        when {
++            merge != null -> {
++                holdLocalOrder = false
++                onMerge(key, merge)
++            }
++            outside && allowDropOutside -> {
++                holdLocalOrder = false
++                onDropOutside(key)
++            }
++            didReorder -> {
++                // keep rendering the local order until the data layer has caught up
++                holdLocalOrder = true
++                onCommitOrder(finalOrder)
++            }
++            !movedFar -> {
++                holdLocalOrder = false
++                onLongPress(key)
++            }
++            else -> holdLocalOrder = false
++        }
++    }
++
++    fun onDragCancel() {
++        autoScrollJob?.cancel()
++        draggingKey = null
++        mergeTargetKey = null
++        isOutside = false
++        reordered = false
++        holdLocalOrder = false
++    }
++
++    // ── hover / reorder logic ───────────────────────────────────────────────
++
++    private fun updateHover() {
++        val dragKey = draggingKey ?: return
++
++        isOutside = allowDropOutside && (
++            pointer.x < -outsideSlackPx || pointer.y < -outsideSlackPx ||
++                pointer.x > areaSize.width + outsideSlackPx || pointer.y > areaSize.height + outsideSlackPx
++            )
++
++        val target = itemAt(pointer, exclude = dragKey)
++        if (target == null) {
++            mergeTargetKey = null
++            return
++        }
++
++        val cx = target.offset.x + target.size.width / 2f
++        val cy = target.offset.y + target.size.height / 2f
++        val inCenter = abs(pointer.x - cx) < target.size.width * 0.3f &&
++            abs(pointer.y - cy) < target.size.height * 0.3f
++
++        if (inCenter && canMerge(dragKey, target.key)) {
++            mergeTargetKey = target.key
++            return
++        }
++        mergeTargetKey = null
++
++        val from = order.indexOf(dragKey)
++        val to = order.indexOf(target.key)
++        if (from != -1 && to != -1 && from != to) {
++            order.add(to, order.removeAt(from))
++            reordered = true
++        }
++    }
++
++    // ── edge auto-scroll ────────────────────────────────────────────────────
++
++    private fun startAutoScroll() {
++        autoScrollJob?.cancel()
++        autoScrollJob = scope.launch {
++            while (isActive && draggingKey != null) {
++                val height = gridState.layoutInfo.viewportSize.height.toFloat()
++                val y = pointer.y
++                val step = when {
++                    y < edgeScrollZonePx -> -((edgeScrollZonePx - y).coerceIn(0f, edgeScrollZonePx) / edgeScrollZonePx) * maxScrollStepPx
++                    y > height - edgeScrollZonePx -> ((y - (height - edgeScrollZonePx)).coerceIn(0f, edgeScrollZonePx) / edgeScrollZonePx) * maxScrollStepPx
++                    else -> 0f
++                }
++                if (step != 0f) {
++                    gridState.scrollBy(step)
++                    updateHover()
++                }
++                withFrameNanos { }
++            }
++        }
++    }
++}
++
++/**
++ * Attach to the LazyVerticalGrid itself. Works in the Initial pass so that, once the long-press fires,
++ * the cards' own swipe-to-close / click handlers and the grid's scrolling no longer see the gesture.
++ */
++internal fun Modifier.tabGridDrag(state: TabGridDragState): Modifier = pointerInput(state) {
++    awaitEachGesture {
++        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
++        if (!awaitLongPressInitial(down)) return@awaitEachGesture
++        if (!state.onDragStart(down.position, size)) return@awaitEachGesture
++
++        while (true) {
++            val event = awaitPointerEvent(PointerEventPass.Initial)
++            val change = event.changes.firstOrNull { it.id == down.id }
++            if (change == null) {
++                state.onDragCancel()
++                break
++            }
++            if (!change.pressed) {
++                // swallow the release so the card underneath doesn't also receive a click
++                change.consume()
++                state.onDragEnd()
++                break
++            }
++            val delta = change.position - change.previousPosition
++            change.consume()
++            if (delta != Offset.Zero) state.onDrag(delta, size)
++        }
++    }
++}
++
++private suspend fun AwaitPointerEventScope.awaitLongPressInitial(down: PointerInputChange): Boolean {
++    val slop = viewConfiguration.touchSlop
++    var cancelled = false
++    val timedOut = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
++        while (true) {
++            val event = awaitPointerEvent(PointerEventPass.Initial)
++            val change = event.changes.firstOrNull { it.id == down.id }
++            if (change == null ||
++                !change.pressed ||
++                change.isConsumed ||
++                (change.position - down.position).getDistance() > slop
++            ) {
++                cancelled = true
++                return@withTimeoutOrNull
++            }
++        }
++    }
++    return !cancelled && timedOut == null
++}
++
++/** Visual treatment for a grid item: lift while dragged, ring + grow while it's the merge target. */
++internal fun Modifier.tabDragVisual(
++    key: Any,
++    state: TabGridDragState,
++    ringColor: Color,
++    cornerRadiusPx: Float
++): Modifier = this
++    .zIndex(if (state.draggingKey == key) 1f else 0f)
++    .graphicsLayer {
++        if (state.draggingKey == key) {
++            val t = state.translationFor(key)
++            translationX = t.x
++            translationY = t.y
++            scaleX = 1.06f
++            scaleY = 1.06f
++            alpha = if (state.isOutside) 0.6f else 0.95f
++            shadowElevation = 24f
++        } else if (state.mergeTargetKey == key) {
++            scaleX = 1.05f
++            scaleY = 1.05f
++        }
++    }
++    .drawWithContent {
++        drawContent()
++        if (state.mergeTargetKey == key) {
++            drawRoundRect(
++                color = ringColor,
++                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
++                style = Stroke(width = 3.dp.toPx())
++            )
++        }
++    }
+diff -ruN a/app/src/main/java/com/onyx/browser/ui/tabs/TabSwitcherBottomSheet.kt b/app/src/main/java/com/onyx/browser/ui/tabs/TabSwitcherBottomSheet.kt
+--- a/app/src/main/java/com/onyx/browser/ui/tabs/TabSwitcherBottomSheet.kt	2026-12-01 07:33:55.657516248 +0000
++++ b/app/src/main/java/com/onyx/browser/ui/tabs/TabSwitcherBottomSheet.kt	2026-12-01 07:33:55.758759274 +0000
+@@ -79,6 +79,10 @@
+ import androidx.compose.ui.platform.ComposeView
+ import androidx.compose.ui.platform.LocalConfiguration
+ import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.platform.LocalHapticFeedback
++import androidx.compose.ui.hapticfeedback.HapticFeedbackType
++import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+ import androidx.compose.ui.platform.ViewCompositionStrategy
+ import androidx.compose.ui.res.colorResource
+ import androidx.compose.ui.res.painterResource
+@@ -105,6 +109,7 @@
+ import com.onyx.browser.ui.theme.OnyxTheme
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Job
++import kotlinx.coroutines.delay
+ import kotlinx.coroutines.launch
+ import kotlin.math.abs
+ 
+@@ -252,6 +257,31 @@
+         val currentGroups = if (isViewingIncognito) incognitoTabGroups else tabGroups
+         val prefs = remember { BrowserPreferences.getInstance(context) }
+ 
++        // Drag-to-reorder / drag-to-merge state for the main grid
++        val gridState = rememberLazyGridState()
++        val dragScope = rememberCoroutineScope()
++        val haptic = LocalHapticFeedback.current
++        val density = LocalDensity.current
++        val dragState = remember(gridState) {
++            TabGridDragState(
++                gridState = gridState,
++                scope = dragScope,
++                edgeScrollZonePx = with(density) { 72.dp.toPx() },
++                maxScrollStepPx = with(density) { 18.dp.toPx() },
++                movedThresholdPx = with(density) { 10.dp.toPx() },
++                outsideSlackPx = 0f,
++                allowDropOutside = false,
++                canMerge = { dragged, _ -> !isGroupGridKey(dragged) },
++                performHaptic = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
++            )
++        }
++        LaunchedEffect(dragState.holdLocalOrder) {
++            if (dragState.holdLocalOrder) {
++                delay(500)
++                dragState.releaseLocalOrder()
++            }
++        }
++
+         var overflowMenuExpanded by remember { mutableStateOf(false) }
+         var selectedTabForMenu by remember { mutableStateOf<TabItem?>(null) }
+         var selectedTabForMoveGroup by remember { mutableStateOf<TabItem?>(null) }
+@@ -393,17 +423,62 @@
+                         }
+                     }
+ 
+-                    val ungroupedTabs = remember(currentTabs, visibleGroups, isIncognitoLocked) {
+-                        if (isIncognitoLocked) {
+-                            currentTabs
+-                        } else {
+-                            val validGroupIds = visibleGroups.map { it.id }.toSet()
+-                            currentTabs.filter { it.groupId == null || it.groupId !in validGroupIds }
++                    val validGroupIds = visibleGroups.map { it.id }.toSet()
++                    val tabMap = remember(currentTabs) { currentTabs.associateBy { it.id } }
++                    // One mixed list like Brave: a group sits where its first tab sits.
++                    val gridKeys = remember(currentTabs, validGroupIds) {
++                        val seenGroups = HashSet<String>()
++                        val keys = ArrayList<String>()
++                        for (tab in currentTabs) {
++                            val gid = tab.groupId
++                            if (gid != null && gid in validGroupIds) {
++                                if (seenGroups.add(gid)) keys.add(groupGridKey(gid))
++                            } else {
++                                keys.add(tab.id)
++                            }
+                         }
++                        keys as List<String>
+                     }
+ 
+                     val hasVisibleContent = currentTabs.isNotEmpty()
+ 
++                    dragState.sourceKeys = gridKeys
++                    dragState.onLongPress = { key ->
++                        if (!isDismissing) {
++                            if (isGroupGridKey(key)) {
++                                groupMap[groupIdFromGridKey(key)]?.let { selectedGroupForOptions = it }
++                            } else {
++                                tabMap[key as String]?.let { tab ->
++                                    val locked = tab.isIncognito && prefs.isBiometricIncognitoEnabled && !tabManager.isIncognitoUnlocked
++                                    if (!locked) selectedTabForMenu = tab
++                                }
++                            }
++                        }
++                    }
++                    dragState.onMerge = { dragged, target ->
++                        if (!isDismissing) {
++                            val draggedId = dragged as String
++                            if (isGroupGridKey(target)) {
++                                tabManager.addTabToGroupAtEnd(draggedId, groupIdFromGridKey(target))
++                            } else {
++                                tabManager.mergeTabsIntoNewGroup(draggedId, target as String)
++                            }
++                            refreshTabsList()
++                        }
++                    }
++                    dragState.onCommitOrder = { keys ->
++                        val flat = ArrayList<String>()
++                        keys.forEach { k ->
++                            if (isGroupGridKey(k)) {
++                                val gid = groupIdFromGridKey(k)
++                                currentTabs.filter { it.groupId == gid }.forEach { flat.add(it.id) }
++                            } else {
++                                flat.add(k as String)
++                            }
++                        }
++                        tabManager.applyTabOrder(flat, isViewingIncognito)
++                    }
++
+                     if (!hasVisibleContent) {
+                         EmptyTabsView(
+                             isViewingIncognito = isViewingIncognito,
+@@ -411,90 +486,106 @@
+                             onOpenArchived = { showArchivedSheet = true }
+                         )
+                     } else {
++                        val displayKeys = if (dragState.useLocalOrder) dragState.order.toList() else gridKeys
++                        val ringColor = MaterialTheme.colorScheme.primary
++                        val cardCornerPx = with(LocalDensity.current) { 18.dp.toPx() }
+                         LazyVerticalGrid(
+                             columns = GridCells.Fixed(spanCount),
++                            state = gridState,
+                             contentPadding = PaddingValues(12.dp),
+                             horizontalArrangement = Arrangement.spacedBy(10.dp),
+                             verticalArrangement = Arrangement.spacedBy(10.dp),
+                             modifier = Modifier
+                                 .fillMaxWidth()
+                                 .weight(1f)
++                                .then(if (isIncognitoLocked) Modifier else Modifier.tabGridDrag(dragState))
+                         ) {
+-                            items(visibleGroups, key = { "group_card_${it.id}" }) { group ->
+-                                val groupTabs = remember(currentTabs, group.id) {
+-                                    currentTabs.filter { it.groupId == group.id }
+-                                }
+-                                val isGroupActive = remember(groupTabs, activeTab?.id) {
+-                                    groupTabs.any { it.id == activeTab?.id }
+-                                }
+-                                TabGroupCard(
+-                                    group = group,
+-                                    groupTabs = groupTabs,
+-                                    isGroupActive = isGroupActive,
+-                                    snapshotRevision = rev,
+-                                    onGroupClick = {
+-                                        openedGroupId = group.id
+-                                    },
+-                                    onGroupColorClick = {
+-                                        groupForColorPicker = group
+-                                    },
+-                                    onGroupOptionsClick = {
+-                                        selectedGroupForOptions = group
+-                                    },
+-                                    onCloseGroup = {
+-                                        if (isDismissing) return@TabGroupCard
+-                                        val closedCount = tabManager.closeTabGroup(group.id, closeTabs = true)
+-                                        if (closedCount > 0) {
+-                                            val batch = tabManager.peekLastClosedBatch(isViewingIncognito)
+-                                            if (batch != null) {
+-                                                showUndoToastForBatch(batch)
+-                                            }
++                            items(displayKeys, key = { it }) { key ->
++                                val itemModifier = Modifier
++                                    .then(if (dragState.draggingKey == key) Modifier else Modifier.animateItem())
++                                    .tabDragVisual(key, dragState, ringColor, cardCornerPx)
++
++                                if (isGroupGridKey(key)) {
++                                    val groupId = groupIdFromGridKey(key)
++                                    val group = groupMap[groupId]
++                                    if (group != null) {
++                                        val groupTabs = remember(currentTabs, groupId) {
++                                            currentTabs.filter { it.groupId == groupId }
+                                         }
+-                                        refreshTabsList()
++                                        val isGroupActive = remember(groupTabs, activeTab?.id) {
++                                            groupTabs.any { it.id == activeTab?.id }
++                                        }
++                                        TabGroupCard(
++                                            modifier = itemModifier,
++                                            longClickEnabled = false,
++                                            group = group,
++                                            groupTabs = groupTabs,
++                                            isGroupActive = isGroupActive,
++                                            snapshotRevision = rev,
++                                            onGroupClick = {
++                                                openedGroupId = group.id
++                                            },
++                                            onGroupColorClick = {
++                                                groupForColorPicker = group
++                                            },
++                                            onGroupOptionsClick = {
++                                                selectedGroupForOptions = group
++                                            },
++                                            onCloseGroup = {
++                                                if (isDismissing) return@TabGroupCard
++                                                val closedCount = tabManager.closeTabGroup(group.id, closeTabs = true)
++                                                if (closedCount > 0) {
++                                                    val batch = tabManager.peekLastClosedBatch(isViewingIncognito)
++                                                    if (batch != null) {
++                                                        showUndoToastForBatch(batch)
++                                                    }
++                                                }
++                                                refreshTabsList()
++                                            }
++                                        )
+                                     }
+-                                )
+-                            }
++                                } else {
++                                    val tab = tabMap[key as String]
++                                    if (tab != null) {
++                                        val isLocked = tab.isIncognito && prefs.isBiometricIncognitoEnabled && !tabManager.isIncognitoUnlocked
++                                        val isActive = tab.id == activeTab?.id
++                                        val snapshot = remember(tab.id, isLocked, rev) {
++                                            if (isLocked) null else tabManager.getSnapshot(tab.id)
++                                        }
+ 
+-                            items(ungroupedTabs, key = { it.id }) { tab ->
+-                                val isLocked = tab.isIncognito && prefs.isBiometricIncognitoEnabled && !tabManager.isIncognitoUnlocked
+-                                val isActive = tab.id == activeTab?.id
+-                                val snapshot = remember(tab.id, isLocked, rev) {
+-                                    if (isLocked) null else tabManager.getSnapshot(tab.id)
+-                                }
+-
+-                                TabCard(
+-                                    tab = tab,
+-                                    group = null,
+-                                    isActive = isActive,
+-                                    isLocked = isLocked,
+-                                    snapshot = snapshot,
+-                                    onTabClick = {
+-                                        if (isDismissing) return@TabCard
+-                                        if (isLocked) {
+-                                            promptBiometricAuth {
+-                                                isDismissing = true
+-                                                tabManager.selectTab(tab)
+-                                                onTabSelected(tab)
+-                                                dismissAllowingStateLoss()
++                                        TabCard(
++                                            modifier = itemModifier,
++                                            longClickEnabled = false,
++                                            tab = tab,
++                                            group = null,
++                                            isActive = isActive,
++                                            isLocked = isLocked,
++                                            snapshot = snapshot,
++                                            onTabClick = {
++                                                if (isDismissing) return@TabCard
++                                                if (isLocked) {
++                                                    promptBiometricAuth {
++                                                        isDismissing = true
++                                                        tabManager.selectTab(tab)
++                                                        onTabSelected(tab)
++                                                        dismissAllowingStateLoss()
++                                                    }
++                                                } else {
++                                                    isDismissing = true
++                                                    tabManager.selectTab(tab)
++                                                    onTabSelected(tab)
++                                                    dismissAllowingStateLoss()
++                                                }
++                                            },
++                                            onTabLongClick = {},
++                                            onCloseClick = {
++                                                if (isDismissing) return@TabCard
++                                                tabManager.closeTab(tab)
++                                                showUndoToastForTab(tab)
+                                             }
+-                                        } else {
+-                                            isDismissing = true
+-                                            tabManager.selectTab(tab)
+-                                            onTabSelected(tab)
+-                                            dismissAllowingStateLoss()
+-                                        }
+-                                    },
+-                                    onTabLongClick = {
+-                                        if (!isDismissing && !isLocked) {
+-                                            selectedTabForMenu = tab
+-                                        }
+-                                    },
+-                                    onCloseClick = {
+-                                        if (isDismissing) return@TabCard
+-                                        tabManager.closeTab(tab)
+-                                        showUndoToastForTab(tab)
++                                        )
+                                     }
+-                                )
++                                }
+                             }
+                         }
+                     }
+@@ -573,6 +664,14 @@
+                             onTabSelected(newTab)
+                             dismissAllowingStateLoss()
+                         }
++                    },
++                    onReorderTabs = { orderedIds ->
++                        tabManager.applyGroupTabOrder(openedGroup.id, orderedIds)
++                        refreshTabsList()
++                    },
++                    onDragTabOut = { tab ->
++                        tabManager.removeTabFromGroupKeepPlace(tab.id)
++                        refreshTabsList()
+                     }
+                 )
+             }
+@@ -1089,7 +1188,9 @@
+         onGroupClick: () -> Unit,
+         onGroupColorClick: () -> Unit = {},
+         onGroupOptionsClick: () -> Unit,
+-        onCloseGroup: () -> Unit
++        onCloseGroup: () -> Unit,
++        modifier: Modifier = Modifier,
++        longClickEnabled: Boolean = true
+     ) {
+         val accentColor = MaterialTheme.colorScheme.primary
+         val groupColor = parseHexColor(group.colorHex, Color(0xFF8AB4F8))
+@@ -1117,7 +1218,7 @@
+         }
+ 
+         Box(
+-            modifier = Modifier
++            modifier = modifier
+                 .fillMaxWidth()
+                 .height(230.dp)
+                 .onSizeChanged { size ->
+@@ -1210,9 +1311,9 @@
+                         onClick = {
+                             if (!isDismissingGroup) onGroupClick()
+                         },
+-                        onLongClick = {
+-                            if (!isDismissingGroup) onGroupOptionsClick()
+-                        }
++                        onLongClick = if (longClickEnabled) {
++                            { if (!isDismissingGroup) onGroupOptionsClick() }
++                        } else null
+                     )
+             ) {
+                 Column(modifier = Modifier.fillMaxSize()) {
+@@ -1373,10 +1474,41 @@
+         onTabClick: (TabItem) -> Unit,
+         onTabLongClick: (TabItem) -> Unit,
+         onCloseTabClick: (TabItem) -> Unit,
+-        onAddTabInGroup: () -> Unit
++        onAddTabInGroup: () -> Unit,
++        onReorderTabs: (List<String>) -> Unit,
++        onDragTabOut: (TabItem) -> Unit
+     ) {
+         BackHandler(onBack = onBack)
+ 
++        // Drag to reorder inside the group; drag outside the grid and release to remove from the group
++        val previewGridState = rememberLazyGridState()
++        val previewDragScope = rememberCoroutineScope()
++        val previewHaptic = LocalHapticFeedback.current
++        val previewDensity = LocalDensity.current
++        val dragState = remember(previewGridState) {
++            TabGridDragState(
++                gridState = previewGridState,
++                scope = previewDragScope,
++                edgeScrollZonePx = with(previewDensity) { 72.dp.toPx() },
++                maxScrollStepPx = with(previewDensity) { 18.dp.toPx() },
++                movedThresholdPx = with(previewDensity) { 10.dp.toPx() },
++                outsideSlackPx = with(previewDensity) { 24.dp.toPx() },
++                allowDropOutside = true,
++                canMerge = { _, _ -> false },
++                performHaptic = { previewHaptic.performHapticFeedback(HapticFeedbackType.LongPress) }
++            )
++        }
++        LaunchedEffect(dragState.holdLocalOrder) {
++            if (dragState.holdLocalOrder) {
++                delay(500)
++                dragState.releaseLocalOrder()
++            }
++        }
++        dragState.sourceKeys = groupTabs.map { it.id }
++        dragState.onLongPress = { key -> groupTabs.firstOrNull { it.id == key }?.let(onTabLongClick) }
++        dragState.onCommitOrder = { keys -> onReorderTabs(keys.map { it as String }) }
++        dragState.onDropOutside = { key -> groupTabs.firstOrNull { it.id == key }?.let(onDragTabOut) }
++
+         val groupColor = parseHexColor(group.colorHex, Color(0xFF8AB4F8))
+         val isDark = isSystemInDarkTheme()
+         val containerColor = if (isDark) Color(0xFF212124) else MaterialTheme.colorScheme.surface
+@@ -1491,35 +1623,69 @@
+                                 )
+                             }
+                         } else {
+-                            LazyVerticalGrid(
+-                                columns = GridCells.Fixed(spanCount),
+-                                contentPadding = PaddingValues(
+-                                    start = 14.dp,
+-                                    end = 14.dp,
+-                                    top = 6.dp,
+-                                    bottom = 92.dp
+-                                ),
+-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+-                                verticalArrangement = Arrangement.spacedBy(12.dp),
++                            val previewKeys = if (dragState.useLocalOrder) dragState.order.toList() else groupTabs.map { it.id }
++                            val previewTabById = groupTabs.associateBy { it.id }
++                            val previewCornerPx = with(LocalDensity.current) { 18.dp.toPx() }
++                            Box(
+                                 modifier = Modifier
+                                     .fillMaxWidth()
+                                     .weight(1f)
+                             ) {
+-                                items(groupTabs, key = { "preview_${it.id}" }) { tab ->
+-                                    val isActive = tab.id == activeTabId
+-                                    val snapshot = remember(tab.id, snapshotRevision) {
+-                                        tabManager.getSnapshot(tab.id)
++                                LazyVerticalGrid(
++                                    columns = GridCells.Fixed(spanCount),
++                                    state = previewGridState,
++                                    contentPadding = PaddingValues(
++                                        start = 14.dp,
++                                        end = 14.dp,
++                                        top = 6.dp,
++                                        bottom = 92.dp
++                                    ),
++                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
++                                    verticalArrangement = Arrangement.spacedBy(12.dp),
++                                    modifier = Modifier
++                                        .fillMaxSize()
++                                        .tabGridDrag(dragState)
++                                ) {
++                                    items(previewKeys, key = { it }) { key ->
++                                        val tab = previewTabById[key as String]
++                                        if (tab != null) {
++                                            val itemModifier = Modifier
++                                                .then(if (dragState.draggingKey == key) Modifier else Modifier.animateItem())
++                                                .tabDragVisual(key, dragState, groupColor, previewCornerPx)
++                                            val isActive = tab.id == activeTabId
++                                            val snapshot = remember(tab.id, snapshotRevision) {
++                                                tabManager.getSnapshot(tab.id)
++                                            }
++                                            TabCard(
++                                                modifier = itemModifier,
++                                                longClickEnabled = false,
++                                                tab = tab,
++                                                group = null,
++                                                isActive = isActive,
++                                                isLocked = false,
++                                                snapshot = snapshot,
++                                                onTabClick = { onTabClick(tab) },
++                                                onTabLongClick = {},
++                                                onCloseClick = { onCloseTabClick(tab) }
++                                            )
++                                        }
++                                    }
++                                }
++                                if (dragState.isOutside) {
++                                    Surface(
++                                        shape = RoundedCornerShape(50),
++                                        color = MaterialTheme.colorScheme.inverseSurface,
++                                        modifier = Modifier
++                                            .align(Alignment.TopCenter)
++                                            .padding(top = 8.dp)
++                                    ) {
++                                        Text(
++                                            text = "Release to remove from group",
++                                            style = MaterialTheme.typography.labelLarge,
++                                            color = MaterialTheme.colorScheme.inverseOnSurface,
++                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
++                                        )
+                                     }
+-                                    TabCard(
+-                                        tab = tab,
+-                                        group = null,
+-                                        isActive = isActive,
+-                                        isLocked = false,
+-                                        snapshot = snapshot,
+-                                        onTabClick = { onTabClick(tab) },
+-                                        onTabLongClick = { onTabLongClick(tab) },
+-                                        onCloseClick = { onCloseTabClick(tab) }
+-                                    )
+                                 }
+                             }
+                         }
+@@ -1848,7 +2014,9 @@
+         snapshot: Bitmap?,
+         onTabClick: () -> Unit,
+         onTabLongClick: () -> Unit,
+-        onCloseClick: () -> Unit
++        onCloseClick: () -> Unit,
++        modifier: Modifier = Modifier,
++        longClickEnabled: Boolean = true
+     ) {
+         val accentColor = MaterialTheme.colorScheme.primary
+         val groupColor = group?.let { parseHexColor(it.colorHex, accentColor) }
+@@ -1887,7 +2055,7 @@
+         }
+ 
+         Box(
+-            modifier = Modifier
++            modifier = modifier
+                 .fillMaxWidth()
+                 .height(230.dp)
+                 .onSizeChanged { size ->
+@@ -1996,9 +2164,9 @@
+                         onClick = {
+                             if (!isDismissingTab) onTabClick()
+                         },
+-                        onLongClick = {
+-                            if (!isDismissingTab) onTabLongClick()
+-                        }
++                        onLongClick = if (longClickEnabled) {
++                            { if (!isDismissingTab) onTabLongClick() }
++                        } else null
+                     )
+             ) {
+                 Column(modifier = Modifier.fillMaxSize()) {
+diff -ruN a/app/src/main/res/drawable/bg_home_card.xml b/app/src/main/res/drawable/bg_home_card.xml
+--- a/app/src/main/res/drawable/bg_home_card.xml	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/res/drawable/bg_home_card.xml	2026-12-01 07:33:55.798331005 +0000
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++    <corners android:radius="20dp" />
++    <solid android:color="@color/home_card_bg" />
++</shape>
+diff -ruN a/app/src/main/res/drawable/bg_home_wallpaper.xml b/app/src/main/res/drawable/bg_home_wallpaper.xml
+--- a/app/src/main/res/drawable/bg_home_wallpaper.xml	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/res/drawable/bg_home_wallpaper.xml	2026-12-01 07:33:55.798398614 +0000
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++    <gradient
++        android:angle="270"
++        android:startColor="@color/home_wallpaper_start"
++        android:centerColor="@color/home_wallpaper_center"
++        android:endColor="@color/home_wallpaper_end" />
++</shape>
+diff -ruN a/app/src/main/res/drawable/bg_shortcut_circle.xml b/app/src/main/res/drawable/bg_shortcut_circle.xml
+--- a/app/src/main/res/drawable/bg_shortcut_circle.xml	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/res/drawable/bg_shortcut_circle.xml	2026-12-01 07:33:55.798369563 +0000
+@@ -0,0 +1,9 @@
++<?xml version="1.0" encoding="utf-8"?>
++<ripple xmlns:android="http://schemas.android.com/apk/res/android"
++    android:color="?attr/colorControlHighlight">
++    <item>
++        <shape android:shape="oval">
++            <solid android:color="@color/home_shortcut_circle_bg" />
++        </shape>
++    </item>
++</ripple>
+diff -ruN a/app/src/main/res/drawable/ic_shield_check_small.xml b/app/src/main/res/drawable/ic_shield_check_small.xml
+--- a/app/src/main/res/drawable/ic_shield_check_small.xml	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/res/drawable/ic_shield_check_small.xml	2026-12-01 07:33:55.798427923 +0000
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="20dp"
++    android:height="20dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24"
++    android:tint="?android:attr/textColorSecondary">
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M12,1L3,5v6c0,5.55 3.84,10.74 9,12 5.16,-1.26 9,-6.45 9,-12L21,5l-9,-4zM10,17l-4,-4 1.41,-1.41L10,14.17l6.59,-6.59L18,9l-8,8z" />
++</vector>
+diff -ruN a/app/src/main/res/layout/fragment_home.xml b/app/src/main/res/layout/fragment_home.xml
+--- a/app/src/main/res/layout/fragment_home.xml	2026-12-01 07:33:55.695343779 +0000
++++ b/app/src/main/res/layout/fragment_home.xml	2026-12-01 07:33:55.807005227 +0000
+@@ -4,6 +4,7 @@
+     xmlns:tools="http://schemas.android.com/tools"
+     android:layout_width="match_parent"
+     android:layout_height="match_parent"
++    android:background="@drawable/bg_home_wallpaper"
+     android:fillViewport="true">
+ 
+     <androidx.constraintlayout.widget.ConstraintLayout
+@@ -26,6 +27,7 @@
+             android:layout_width="180dp"
+             android:layout_height="58dp"
+             android:contentDescription="Onyx Browser"
++            android:visibility="gone"
+             app:srcCompat="@drawable/ic_app_logo"
+             app:tint="?attr/colorControlNormal"
+             app:layout_constraintBottom_toTopOf="@id/tvTagline"
+@@ -45,81 +47,196 @@
+             android:text="@string/tagline_fast_and_private"
+             android:textColor="?android:attr/textColorSecondary"
+             android:textSize="12sp"
++            android:visibility="gone"
+             app:layout_constraintBottom_toTopOf="@id/guideCenter"
+             app:layout_constraintEnd_toEndOf="parent"
+             app:layout_constraintStart_toStartOf="parent"
+             app:layout_constraintTop_toBottomOf="@id/ivBrandLogo" />
+ 
+-        <!-- ── Incognito Header (shown when active tab is incognito) ──────── -->
+-        <LinearLayout
+-            android:id="@+id/incognitoHeader"
+-            android:layout_width="wrap_content"
++        <!-- ── Hero area: privacy stats (normal) / incognito header ───────── -->
++        <FrameLayout
++            android:id="@+id/heroArea"
++            android:layout_width="0dp"
+             android:layout_height="wrap_content"
+-            android:gravity="center"
+-            android:orientation="vertical"
+-            android:visibility="gone"
+-            app:layout_constraintBottom_toTopOf="@id/guideCenter"
++            android:layout_marginTop="20dp"
+             app:layout_constraintEnd_toEndOf="parent"
+             app:layout_constraintStart_toStartOf="parent"
+             app:layout_constraintTop_toTopOf="parent"
+-            tools:visibility="visible">
++            app:layout_constraintWidth_max="480dp">
+ 
+-            <!-- Incognito Hat + Glasses icon in tinted circle -->
+-            <FrameLayout
+-                android:layout_width="72dp"
+-                android:layout_height="72dp"
+-                android:background="@drawable/bg_circle_action">
+-
+-                <androidx.appcompat.widget.AppCompatImageView
+-                    android:id="@+id/ivIncognitoLogo"
+-                    android:layout_width="40dp"
+-                    android:layout_height="40dp"
+-                    android:layout_gravity="center"
+-                    android:contentDescription="@string/incognito_mode"
+-                    app:srcCompat="@drawable/ic_incognito"
+-                    app:tint="?attr/colorControlNormal" />
+-            </FrameLayout>
+-
+-            <TextView
+-                android:id="@+id/tvIncognitoTitle"
+-                android:layout_width="wrap_content"
++            <LinearLayout
++                android:id="@+id/statsCard"
++                android:layout_width="match_parent"
+                 android:layout_height="wrap_content"
+-                android:layout_marginTop="14dp"
+-                android:letterSpacing="0.02"
+-                android:text="@string/incognito_mode"
+-                android:textColor="?android:attr/textColorPrimary"
+-                android:textSize="20sp"
+-                android:textStyle="bold" />
+-
+-            <TextView
+-                android:id="@+id/tvIncognitoTagline"
+-                android:layout_width="wrap_content"
++                android:background="@drawable/bg_home_card"
++                android:orientation="vertical"
++                android:padding="16dp">
++
++                <TextView
++                    android:layout_width="wrap_content"
++                    android:layout_height="wrap_content"
++                    android:drawablePadding="8dp"
++                    android:drawableStart="@drawable/ic_shield_check_small"
++                    android:gravity="center_vertical"
++                    android:text="@string/home_privacy_stats"
++                    android:textColor="?android:attr/textColorPrimary"
++                    android:textSize="15sp" />
++
++                <LinearLayout
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content"
++                    android:layout_marginTop="14dp"
++                    android:baselineAligned="false"
++                    android:orientation="horizontal">
++
++                    <LinearLayout
++                        android:layout_width="0dp"
++                        android:layout_height="wrap_content"
++                        android:layout_weight="1"
++                        android:gravity="center_horizontal"
++                        android:orientation="vertical">
++                        <TextView
++                            android:id="@+id/tvStatBlocked"
++                            android:layout_width="wrap_content"
++                            android:layout_height="wrap_content"
++                            android:text="0"
++                            android:textColor="@color/home_stat_orange"
++                            android:textSize="30sp" />
++                        <TextView
++                            android:layout_width="wrap_content"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="4dp"
++                            android:gravity="center"
++                            android:text="@string/home_stat_trackers_ads_blocked"
++                            android:textColor="?android:attr/textColorSecondary"
++                            android:textSize="12sp" />
++                    </LinearLayout>
++
++                    <LinearLayout
++                        android:layout_width="0dp"
++                        android:layout_height="wrap_content"
++                        android:layout_weight="1"
++                        android:gravity="center_horizontal"
++                        android:orientation="vertical">
++                        <TextView
++                            android:id="@+id/tvStatData"
++                            android:layout_width="wrap_content"
++                            android:layout_height="wrap_content"
++                            android:text="0 KB"
++                            android:textColor="@color/home_stat_blue"
++                            android:textSize="30sp" />
++                        <TextView
++                            android:layout_width="wrap_content"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="4dp"
++                            android:gravity="center"
++                            android:text="@string/home_stat_data_saved"
++                            android:textColor="?android:attr/textColorSecondary"
++                            android:textSize="12sp" />
++                    </LinearLayout>
++
++                    <LinearLayout
++                        android:layout_width="0dp"
++                        android:layout_height="wrap_content"
++                        android:layout_weight="1"
++                        android:gravity="center_horizontal"
++                        android:orientation="vertical">
++                        <TextView
++                            android:id="@+id/tvStatTime"
++                            android:layout_width="wrap_content"
++                            android:layout_height="wrap_content"
++                            android:text="0s"
++                            android:textColor="?android:attr/textColorPrimary"
++                            android:textSize="30sp" />
++                        <TextView
++                            android:layout_width="wrap_content"
++                            android:layout_height="wrap_content"
++                            android:layout_marginTop="4dp"
++                            android:gravity="center"
++                            android:text="@string/home_stat_time_saved"
++                            android:textColor="?android:attr/textColorSecondary"
++                            android:textSize="12sp" />
++                    </LinearLayout>
++                </LinearLayout>
++            </LinearLayout>
++
++            <!-- ── Incognito Header (shown when active tab is incognito) ──────── -->
++            <LinearLayout
++                android:id="@+id/incognitoHeader"
++                android:layout_width="match_parent"
+                 android:layout_height="wrap_content"
+-                android:layout_marginTop="6dp"
++                android:paddingTop="56dp"
++                android:paddingBottom="24dp"
+                 android:gravity="center"
+-                android:maxWidth="300dp"
+-                android:text="@string/incognito_privacy_desc"
+-                android:textColor="?android:attr/textColorSecondary"
+-                android:textSize="12sp" />
+-        </LinearLayout>
++                android:orientation="vertical"
++                android:visibility="gone"
++                tools:visibility="visible">
++
++                <!-- Incognito Hat + Glasses icon in tinted circle -->
++                <FrameLayout
++                    android:layout_width="72dp"
++                    android:layout_height="72dp"
++                    android:background="@drawable/bg_circle_action">
++
++                    <androidx.appcompat.widget.AppCompatImageView
++                        android:id="@+id/ivIncognitoLogo"
++                        android:layout_width="40dp"
++                        android:layout_height="40dp"
++                        android:layout_gravity="center"
++                        android:contentDescription="@string/incognito_mode"
++                        app:srcCompat="@drawable/ic_incognito"
++                        app:tint="?attr/colorControlNormal" />
++                </FrameLayout>
++
++                <TextView
++                    android:id="@+id/tvIncognitoTitle"
++                    android:layout_width="wrap_content"
++                    android:layout_height="wrap_content"
++                    android:layout_marginTop="14dp"
++                    android:letterSpacing="0.02"
++                    android:text="@string/incognito_mode"
++                    android:textColor="?android:attr/textColorPrimary"
++                    android:textSize="20sp"
++                    android:textStyle="bold" />
++
++                <TextView
++                    android:id="@+id/tvIncognitoTagline"
++                    android:layout_width="wrap_content"
++                    android:layout_height="wrap_content"
++                    android:layout_marginTop="6dp"
++                    android:gravity="center"
++                    android:maxWidth="300dp"
++                    android:text="@string/incognito_privacy_desc"
++                    android:textColor="?android:attr/textColorSecondary"
++                    android:textSize="12sp" />
++            </LinearLayout>
++        </FrameLayout>
+ 
+-        <!-- ── Unified Shortcuts Grid ────────────────────────────────────── -->
+-        <androidx.recyclerview.widget.RecyclerView
+-            android:id="@+id/rvShortcuts"
++        <!-- ── Unified Shortcuts Grid (rounded card like Brave) ───────────── -->
++        <LinearLayout
++            android:id="@+id/shortcutsCard"
+             android:layout_width="0dp"
+             android:layout_height="wrap_content"
+-            android:layout_marginTop="12dp"
++            android:layout_marginTop="14dp"
+             android:layout_marginBottom="36dp"
+-            android:elevation="0dp"
+-            android:nestedScrollingEnabled="false"
+-            android:overScrollMode="never"
+-            android:padding="6dp"
++            android:background="@drawable/bg_home_card"
++            android:orientation="vertical"
++            android:padding="8dp"
+             app:layout_constraintBottom_toBottomOf="parent"
+             app:layout_constraintEnd_toEndOf="parent"
+             app:layout_constraintStart_toStartOf="parent"
+-            app:layout_constraintTop_toBottomOf="@id/guideCenter"
++            app:layout_constraintTop_toBottomOf="@id/heroArea"
+             app:layout_constraintVertical_bias="0.0"
+-            app:layout_constraintWidth_max="480dp" />
++            app:layout_constraintWidth_max="480dp">
++
++            <androidx.recyclerview.widget.RecyclerView
++                android:id="@+id/rvShortcuts"
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:nestedScrollingEnabled="false"
++                android:overScrollMode="never"
++                android:padding="2dp" />
++        </LinearLayout>
+ 
+     </androidx.constraintlayout.widget.ConstraintLayout>
+ </androidx.core.widget.NestedScrollView>
+diff -ruN a/app/src/main/res/layout/item_home_shortcut.xml b/app/src/main/res/layout/item_home_shortcut.xml
+--- a/app/src/main/res/layout/item_home_shortcut.xml	2026-12-01 07:33:55.696298119 +0000
++++ b/app/src/main/res/layout/item_home_shortcut.xml	2026-12-01 07:33:55.807692415 +0000
+@@ -19,7 +19,7 @@
+         android:id="@+id/flIconContainer"
+         android:layout_width="56dp"
+         android:layout_height="56dp"
+-        android:background="@drawable/bg_box_tile">
++        android:background="@drawable/bg_shortcut_circle">
+ 
+         <androidx.appcompat.widget.AppCompatImageView
+             android:id="@+id/ivShortcutIcon"
+diff -ruN a/app/src/main/res/values/colors.xml b/app/src/main/res/values/colors.xml
+--- a/app/src/main/res/values/colors.xml	2026-12-01 07:33:55.702322521 +0000
++++ b/app/src/main/res/values/colors.xml	2026-12-01 07:33:55.814044055 +0000
+@@ -86,5 +86,12 @@
+     <!-- History Screen Colors — Light mode -->
+     <color name="history_icon_placeholder_bg">#E8EAED</color>
+     <color name="history_icon_placeholder_tint">#5F6368</color>
++    <color name="home_card_bg">#E6FFFFFF</color>
++    <color name="home_shortcut_circle_bg">#EEF0F2</color>
++    <color name="home_stat_orange">#FF5C38</color>
++    <color name="home_stat_blue">#6C72D8</color>
++    <color name="home_wallpaper_start">#DCE6F7</color>
++    <color name="home_wallpaper_center">#E9EFFA</color>
++    <color name="home_wallpaper_end">#F5F7FC</color>
+ </resources>
+ 
+diff -ruN a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+--- a/app/src/main/res/values/strings.xml	2026-12-01 07:33:55.702840936 +0000
++++ b/app/src/main/res/values/strings.xml	2026-12-01 07:33:55.814072083 +0000
+@@ -833,6 +833,10 @@
+     <string name="userscripts_install_failed">Failed to download userscript</string>
+     <string name="userscripts_notification_channel_name">Userscript Alerts</string>
+     <string name="userscripts_notification_channel_desc">Alerts and messages posted by active userscripts</string>
++    <string name="home_privacy_stats">Privacy Stats</string>
++    <string name="home_stat_trackers_ads_blocked">Trackers &amp; Ads\nBlocked</string>
++    <string name="home_stat_data_saved">Est. Data\nSaved</string>
++    <string name="home_stat_time_saved">Est. Time\nSaved</string>
+ </resources>
+ 
+ 
+diff -ruN a/app/src/main/res/values-night/colors.xml b/app/src/main/res/values-night/colors.xml
+--- a/app/src/main/res/values-night/colors.xml	2026-12-01 07:33:55.702024259 +0000
++++ b/app/src/main/res/values-night/colors.xml	2026-12-01 07:33:55.813915812 +0000
+@@ -63,5 +63,12 @@
+     <!-- History Screen Colors — Dark mode -->
+     <color name="history_icon_placeholder_bg">#2C2D30</color>
+     <color name="history_icon_placeholder_tint">#E8EAED</color>
++    <color name="home_card_bg">#CC24262B</color>
++    <color name="home_shortcut_circle_bg">#3A3C42</color>
++    <color name="home_stat_orange">#FF7654</color>
++    <color name="home_stat_blue">#A0A5EF</color>
++    <color name="home_wallpaper_start">#070B1A</color>
++    <color name="home_wallpaper_center">#10204A</color>
++    <color name="home_wallpaper_end">#0B1226</color>
+ </resources>
+ 

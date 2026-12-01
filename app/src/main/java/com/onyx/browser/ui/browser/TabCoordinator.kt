@@ -1168,6 +1168,104 @@ class TabCoordinator(
         }
     }
 
+    // ── Drag & drop ordering / merging (tab switcher) ────────────────────────
+
+    /**
+     * Applies a new order to the visible tabs. [orderedIds] may be partial; tabs not listed keep
+     * their relative order after the listed ones.
+     */
+    fun applyTabOrder(orderedIds: List<String>, isIncognito: Boolean) {
+        val flow = if (isIncognito) _incognitoTabs else _normalTabs
+        val current = flow.value
+        val byId = current.associateBy { it.id }
+        val listed = orderedIds.distinct().mapNotNull { byId[it] }
+        val listedIds = listed.map { it.id }.toSet()
+        val reordered = (listed + current.filter { it.id !in listedIds })
+            .mapIndexed { index, tab -> if (tab.position != index) tab.copy(position = index) else tab }
+        if (reordered == current) return
+
+        flow.value = reordered
+        _activeTab.value?.let { active ->
+            reordered.firstOrNull { it.id == active.id }?.let { setActiveTab(it) }
+        }
+        if (!isIncognito) {
+            val changed = reordered.filter { updated -> byId[updated.id]?.position != updated.position }
+            coroutineScope.launch(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                changed.forEach { database.tabDao().updateTab(it) }
+            }
+        }
+    }
+
+    /** Re-orders the tabs of one group among the slots that group already occupies. */
+    fun applyGroupTabOrder(groupId: String, orderedTabIds: List<String>) {
+        val isIncognito = isIncognitoGroup(groupId)
+        val current = if (isIncognito) _incognitoTabs.value else _normalTabs.value
+        val groupTabs = current.filter { it.groupId == groupId }
+        if (groupTabs.size < 2) return
+        val byId = groupTabs.associateBy { it.id }
+        val newGroupOrder = orderedTabIds.distinct().mapNotNull { byId[it] }.toMutableList()
+        groupTabs.forEach { if (it !in newGroupOrder) newGroupOrder.add(it) }
+        var next = 0
+        val merged = current.map { tab ->
+            if (tab.groupId == groupId) newGroupOrder[next++] else tab
+        }
+        applyTabOrder(merged.map { it.id }, isIncognito)
+    }
+
+    private fun placeTabAfter(tabId: String, anchorTabId: String, isIncognito: Boolean) {
+        val list = (if (isIncognito) _incognitoTabs.value else _normalTabs.value).toMutableList()
+        val from = list.indexOfFirst { it.id == tabId }
+        if (from < 0) return
+        val tab = list.removeAt(from)
+        val anchor = list.indexOfFirst { it.id == anchorTabId }
+        if (anchor < 0) {
+            list.add(from.coerceAtMost(list.size), tab)
+        } else {
+            list.add(anchor + 1, tab)
+        }
+        applyTabOrder(list.map { it.id }, isIncognito)
+    }
+
+    /** Drop a tab onto an existing group: joins it and sits right after the group's last tab. */
+    fun addTabToGroupAtEnd(tabId: String, groupId: String) {
+        val tab = getTabById(tabId) ?: return
+        if (tab.groupId == groupId) return
+        if (getGroupById(groupId) == null) return
+        if (tab.isIncognito != isIncognitoGroup(groupId)) return
+        val list = if (tab.isIncognito) _incognitoTabs.value else _normalTabs.value
+        val anchorId = list.lastOrNull { it.groupId == groupId && it.id != tabId }?.id
+        assignTabToGroup(tabId, groupId)
+        if (anchorId != null) placeTabAfter(tabId, anchorId, tab.isIncognito)
+    }
+
+    /** Drop a tab onto another tab: both go into a brand new group that takes the target's slot. */
+    fun mergeTabsIntoNewGroup(draggedTabId: String, targetTabId: String): TabGroupItem? {
+        val dragged = getTabById(draggedTabId) ?: return null
+        val target = getTabById(targetTabId) ?: return null
+        if (dragged.id == target.id || dragged.isIncognito != target.isIncognito) return null
+        val isIncognito = target.isIncognito
+        val existing = if (isIncognito) _incognitoTabGroups.value else _tabGroups.value
+        val color = TabGroupItem.GROUP_COLORS[existing.size % TabGroupItem.GROUP_COLORS.size]
+        val group = createTabGroup(
+            title = "Tab Group",
+            colorHex = color,
+            initialTabIds = listOf(target.id, dragged.id),
+            isIncognito = isIncognito
+        )
+        placeTabAfter(dragged.id, target.id, isIncognito)
+        return group
+    }
+
+    /** Drag a tab out of its group: it becomes a normal tab placed right after the group. */
+    fun removeTabFromGroupKeepPlace(tabId: String) {
+        val tab = getTabById(tabId) ?: return
+        val groupId = tab.groupId ?: return
+        val list = if (tab.isIncognito) _incognitoTabs.value else _normalTabs.value
+        val anchorId = list.lastOrNull { it.groupId == groupId && it.id != tabId }?.id
+        assignTabToGroup(tabId, null)
+        if (anchorId != null) placeTabAfter(tabId, anchorId, tab.isIncognito)
+    }
+
     fun ungroupAllInGroup(groupId: String) {
         if (isIncognitoGroup(groupId)) {
             _incognitoTabs.value = _incognitoTabs.value.map { tab ->
