@@ -58,7 +58,6 @@ class HomeScreenController(
         binding.btnBottomTabs.setOnClickListener { binding.btnTabSwitcher.performClick() }
         binding.btnBottomTabs.setOnLongClickListener { binding.btnTabSwitcher.performLongClick() }
         binding.btnBottomMenu.setOnClickListener { binding.btnMenu.performClick() }
-        binding.btnShield.setOnClickListener { activity.showSiteShieldDialog() }
 
         binding.tvBottomTabCount.text = binding.tvTabCount.text
         binding.tvTabCount.doAfterTextChanged { binding.tvBottomTabCount.text = it }
@@ -71,19 +70,13 @@ class HomeScreenController(
     private fun syncHomeBars() {
         val onHome = binding.homeLayout.root.visibility == View.VISIBLE
         val searching = binding.btnSearchBack.visibility == View.VISIBLE
-        val fullscreenVideo = activity.customVideoView != null || activity.isInPictureInPictureMode
-        val showBottom = !searching && !fullscreenVideo && !preferences.isAddressBarAtBottom
+        val showBottom = onHome && !searching && !preferences.isAddressBarAtBottom
 
-        fun setVis(v: View, vis: Int) { if (v.visibility != vis) v.visibility = vis }
-
-        setVis(binding.homeBottomBar, if (showBottom) View.VISIBLE else View.GONE)
-        // With the bottom toolbar in place the top bar only keeps the address field (like Brave).
+        val bottomVis = if (showBottom) View.VISIBLE else View.GONE
+        if (binding.homeBottomBar.visibility != bottomVis) binding.homeBottomBar.visibility = bottomVis
         val topVis = if (showBottom) View.GONE else View.VISIBLE
-        setVis(binding.flNavAction, topVis)
-        setVis(binding.llTopActions, topVis)
-        // The search-engine icon belongs to the homepage / search; web pages show site info + shield instead.
-        setVis(binding.btnSearchEngine, if (onHome || searching || !showBottom) View.VISIBLE else View.GONE)
-        setVis(binding.btnShield, if (!onHome && showBottom) View.VISIBLE else View.GONE)
+        if (binding.flNavAction.visibility != topVis) binding.flNavAction.visibility = topVis
+        if (binding.llTopActions.visibility != topVis) binding.llTopActions.visibility = topVis
     }
 
     /** Brave-style "Privacy Stats" card: trackers & ads blocked, estimated data and time saved. */

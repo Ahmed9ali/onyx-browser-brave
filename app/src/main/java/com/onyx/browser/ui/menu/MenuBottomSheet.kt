@@ -20,10 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -79,9 +75,6 @@ class MenuBottomSheet : BottomSheetDialogFragment() {
     var onBlockElementClicked: (() -> Unit)? = null
     var onSavePageClicked: (() -> Unit)? = null
     var onSiteShieldWhitelistChanged: ((Boolean) -> Unit)? = null
-    var canGoForward: Boolean = false
-    var onForwardClicked: (() -> Unit)? = null
-    var onReloadClicked: (() -> Unit)? = null
 
     private val roleRequestLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
@@ -242,15 +235,6 @@ class MenuBottomSheet : BottomSheetDialogFragment() {
                         onSettingsClick = {
                             startActivity(Intent(requireContext(), SettingsActivity::class.java))
                             dismiss()
-                        },
-                        canGoForward = canGoForward,
-                        onForwardClick = {
-                            onForwardClicked?.invoke()
-                            dismiss()
-                        },
-                        onReloadClick = {
-                            onReloadClicked?.invoke()
-                            dismiss()
                         }
                     )
                 }
@@ -383,204 +367,233 @@ fun MenuSheetLayout(
     isBlockElementVisible: Boolean,
     onBlockElementClick: () -> Unit,
     onDevToolsClick: () -> Unit,
-    onSettingsClick: () -> Unit,
-    canGoForward: Boolean = false,
-    onForwardClick: () -> Unit = {},
-    onReloadClick: () -> Unit = {}
+    onSettingsClick: () -> Unit
 ) {
     val scrollState = rememberScrollState()
-    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.82f).dp
 
-    // Brave-style popup: a rounded card hugging the bottom-right corner, scrolling list + pinned action row.
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-        contentAlignment = Alignment.BottomEnd
+    Surface(
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        color = MaterialTheme.colorScheme.background,
+        tonalElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 0.dp,
-            shadowElevation = 8.dp,
+        Column(
             modifier = Modifier
-                .fillMaxWidth(0.78f)
-                .widthIn(max = 360.dp)
-                .heightIn(max = maxHeight)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(scrollState)
+                .padding(top = 8.dp, bottom = 16.dp)
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .verticalScroll(scrollState)
-                        .padding(top = 10.dp)
-                ) {
-                    if (cachedUpdate != null) {
-                        UpdateBannerCard(
-                            cachedUpdate = cachedUpdate,
-                            onClick = { onUpdateClick?.invoke() }
-                        )
-                    }
+            // Drag handle
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(bottom = 12.dp)
+                    .size(width = 32.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            )
 
-                    PopupMenuRow(R.drawable.ic_add, stringResource(R.string.new_tab), onNewTabClick)
-                    PopupMenuRow(R.drawable.ic_incognito, "New Private tab", onNewIncognitoTabClick)
+            // Update Available Banner (if update available)
+            if (cachedUpdate != null) {
+                UpdateBannerCard(
+                    cachedUpdate = cachedUpdate,
+                    onClick = { onUpdateClick?.invoke() }
+                )
+            }
 
-                    PopupMenuDivider()
+            // Top Shortcuts Quick Bar (Bookmarks, History, Downloads, Share)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                QuickActionItem(
+                    iconRes = if (!isHomePage && isBookmarked) R.drawable.ic_bookmark else R.drawable.ic_bookmark_border,
+                    label = stringResource(R.string.bookmarks),
+                    isActive = !isHomePage && isBookmarked,
+                    onClick = if (!isHomePage) onToggleBookmark else onBookmarksClick,
+                    modifier = Modifier.weight(1f)
+                )
 
-                    PopupMenuRow(R.drawable.ic_history, stringResource(R.string.history), onHistoryClick)
-                    PopupMenuRow(R.drawable.ic_download, stringResource(R.string.downloads), onDownloadsClick)
-                    if (isHomePage) {
-                        PopupMenuRow(R.drawable.ic_bookmark_border, stringResource(R.string.bookmarks), onBookmarksClick)
-                    } else {
-                        PopupMenuRow(
-                            iconRes = R.drawable.ic_bookmark_border,
-                            title = stringResource(R.string.bookmarks),
-                            onClick = onBookmarksClick,
-                            trailing = {
-                                IconButton(onClick = onToggleBookmark, modifier = Modifier.size(36.dp)) {
-                                    Icon(
-                                        painter = painterResource(if (isBookmarked) R.drawable.ic_bookmark else R.drawable.ic_bookmark_border),
-                                        contentDescription = null,
-                                        tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        )
-                    }
+                QuickActionItem(
+                    iconRes = R.drawable.ic_history,
+                    label = stringResource(R.string.history),
+                    onClick = onHistoryClick,
+                    modifier = Modifier.weight(1f)
+                )
 
-                    if (!isHomePage) {
-                        PopupMenuDivider()
+                QuickActionItem(
+                    iconRes = R.drawable.ic_download,
+                    label = stringResource(R.string.downloads),
+                    onClick = onDownloadsClick,
+                    modifier = Modifier.weight(1f)
+                )
 
-                        PopupMenuRow(R.drawable.ic_search, stringResource(R.string.find_in_page), onFindInPageClick)
-                        PopupMenuRow(
-                            iconRes = R.drawable.ic_translate,
-                            title = "Translate to $translateTargetLanguageName",
-                            onClick = onTranslateClick,
-                            trailing = {
-                                IconButton(onClick = onTranslateSettingsClick, modifier = Modifier.size(36.dp)) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_settings),
-                                        contentDescription = stringResource(R.string.settings),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        )
-                        if (isAddToHomeScreenVisible) {
-                            PopupMenuRow(R.drawable.ic_add_to_home_screen, "Install and create shortcut", onAddToHomeScreenClick)
-                        }
-                        PopupMenuRow(
-                            iconRes = R.drawable.ic_desktop,
-                            title = stringResource(R.string.desktop_site),
-                            onClick = { onDesktopToggle(!isDesktop) },
-                            trailing = {
-                                Checkbox(checked = isDesktop, onCheckedChange = { onDesktopToggle(it) })
-                            }
-                        )
-                        PopupMenuRow(R.drawable.ic_terminal_outline, stringResource(R.string.developer_tools), onDevToolsClick)
-                        if (isBlockElementVisible) {
-                            PopupMenuRow(R.drawable.ic_block_element, stringResource(R.string.block_element), onBlockElementClick)
-                        }
-                        if (onCloseTabClick != null) {
-                            PopupMenuRow(R.drawable.ic_close, stringResource(R.string.close_tab), onCloseTabClick)
-                        }
-                    }
+                QuickActionItem(
+                    iconRes = R.drawable.ic_share,
+                    label = stringResource(R.string.share),
+                    onClick = onShareClick,
+                    modifier = Modifier.weight(1f)
+                )
+            }
 
-                    PopupMenuDivider()
+            HorizontalDivider(
+                modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+            )
 
-                    PopupMenuRow(R.drawable.ic_settings, stringResource(R.string.settings), onSettingsClick)
-
-                    if (!isDefaultBrowser) {
-                        PopupMenuDivider()
-                        PopupMenuRow(
-                            R.drawable.ic_shield_lock,
-                            stringResource(R.string.set_as_default_browser),
-                            { onSetDefaultBrowserClick?.invoke() }
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
+            if (isHomePage) {
+                // ── HOMEPAGE MENU (Reference: a.jpg) ──
+                if (!isDefaultBrowser) {
+                    DefaultBrowserBannerCard(
+                        onClick = { onSetDefaultBrowserClick?.invoke() }
+                    )
                 }
 
-                // Pinned action row: Forward, Share, Download, Reload
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PopupCircleButton(R.drawable.ic_arrow_forward, "Forward", canGoForward, onForwardClick)
-                    PopupCircleButton(R.drawable.ic_share, stringResource(R.string.share), !isHomePage, onShareClick)
-                    PopupCircleButton(R.drawable.ic_download, stringResource(R.string.save_this_page), !isHomePage, onSavePageClick)
-                    PopupCircleButton(R.drawable.ic_refresh, "Reload", !isHomePage, onReloadClick)
+                MenuRowItem(
+                    iconRes = R.drawable.ic_add,
+                    title = stringResource(R.string.new_tab),
+                    onClick = onNewTabClick
+                )
+
+                MenuRowItem(
+                    iconRes = R.drawable.ic_incognito,
+                    title = stringResource(R.string.new_incognito_tab),
+                    onClick = onNewIncognitoTabClick
+                )
+
+                MenuRowItem(
+                    iconRes = R.drawable.ic_settings,
+                    title = stringResource(R.string.settings),
+                    onClick = onSettingsClick
+                )
+            } else {
+                // ── WEBPAGE MENU (Reference: b.jpg) ──
+                val domain = remember(currentUrl) {
+                    try {
+                        Uri.parse(currentUrl).host?.removePrefix("www.") ?: currentUrl
+                    } catch (_: Exception) {
+                        currentUrl
+                    }
                 }
+
+                WebsiteHeaderCard(
+                    domain = domain,
+                    onShieldClick = onSiteShieldClick,
+                    onShareClick = onShareClick
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                MenuRowItem(
+                    iconRes = R.drawable.ic_add,
+                    title = stringResource(R.string.new_tab),
+                    onClick = onNewTabClick
+                )
+
+                MenuRowItem(
+                    iconRes = R.drawable.ic_incognito,
+                    title = stringResource(R.string.new_incognito_tab),
+                    onClick = onNewIncognitoTabClick
+                )
+
+                if (onCloseTabClick != null) {
+                    MenuRowItem(
+                        iconRes = R.drawable.ic_close,
+                        title = stringResource(R.string.close_tab),
+                        onClick = onCloseTabClick
+                    )
+                }
+
+                MenuRowItem(
+                    iconRes = R.drawable.ic_translate,
+                    title = "Translate to $translateTargetLanguageName",
+                    trailing = {
+                        IconButton(
+                            onClick = onTranslateSettingsClick,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_settings),
+                                contentDescription = stringResource(R.string.settings),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    },
+                    onClick = onTranslateClick
+                )
+
+                MenuRowItem(
+                    iconRes = R.drawable.ic_search,
+                    title = stringResource(R.string.find_in_page),
+                    onClick = onFindInPageClick
+                )
+
+                MenuRowItem(
+                    iconRes = R.drawable.ic_desktop,
+                    title = stringResource(R.string.desktop_site),
+                    trailing = {
+                        Switch(
+                            checked = isDesktop,
+                            onCheckedChange = { onDesktopToggle(it) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+                                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        )
+                    },
+                    onClick = { onDesktopToggle(!isDesktop) }
+                )
+
+                MenuRowItem(
+                    iconRes = R.drawable.ic_download,
+                    title = stringResource(R.string.save_this_page),
+                    onClick = onSavePageClick
+                )
+
+                MenuRowItem(
+                    iconRes = R.drawable.ic_terminal_outline,
+                    title = stringResource(R.string.developer_tools),
+                    subtitle = stringResource(R.string.developer_tools_subtitle),
+                    onClick = onDevToolsClick
+                )
+
+                if (isBlockElementVisible) {
+                    MenuRowItem(
+                        iconRes = R.drawable.ic_block_element,
+                        title = stringResource(R.string.block_element),
+                        onClick = onBlockElementClick
+                    )
+                }
+
+                if (isAddToHomeScreenVisible) {
+                    MenuRowItem(
+                        iconRes = R.drawable.ic_add_to_home_screen,
+                        title = stringResource(R.string.add_to_home_screen),
+                        onClick = onAddToHomeScreenClick
+                    )
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(top = 8.dp, bottom = 6.dp),
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                )
+
+                MenuRowItem(
+                    iconRes = R.drawable.ic_settings,
+                    title = stringResource(R.string.settings),
+                    onClick = onSettingsClick
+                )
             }
         }
-    }
-}
-
-@Composable
-private fun PopupMenuRow(
-    iconRes: Int,
-    title: String,
-    onClick: () -> Unit,
-    trailing: (@Composable () -> Unit)? = null
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable(onClick = onClick)
-            .padding(start = 16.dp, end = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(24.dp)
-        )
-        Spacer(modifier = Modifier.width(18.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-        trailing?.invoke()
-    }
-}
-
-@Composable
-private fun PopupMenuDivider() {
-    HorizontalDivider(
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-        thickness = 1.dp,
-        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-    )
-}
-
-@Composable
-private fun PopupCircleButton(iconRes: Int, description: String, enabled: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(48.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = if (enabled) 1f else 0.5f))
-            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = description,
-            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
-            modifier = Modifier.size(22.dp)
-        )
     }
 }
 
