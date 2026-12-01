@@ -203,6 +203,19 @@
                     app:tint="?attr/colorControlNormal" />
             </LinearLayout>
 
+            <!-- Brave-style Shields button (web pages): opens per-site shields -->
+            <androidx.appcompat.widget.AppCompatImageView
+                android:id="@+id/btnShield"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="4dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Site shields"
+                android:padding="5dp"
+                android:visibility="gone"
+                app:srcCompat="@drawable/ic_shield"
+                app:tint="?attr/colorPrimary" />
+
             <LinearLayout
                 android:id="@+id/llTopActions"
                 android:layout_width="wrap_content"
@@ -557,7 +570,13 @@
 
             </FrameLayout>
 
-            <!-- Brave-style bottom toolbar (shown on the homepage only): Home, Bookmarks, Search, Tabs, Menu -->
+            <!-- Persistent Bottom Tab Group Bar (Visible when active tab belongs to a Tab Group) -->
+            <androidx.compose.ui.platform.ComposeView
+                android:id="@+id/tabGroupBottomBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <!-- Brave-style bottom toolbar (home + web pages): Home, Bookmarks, Search, Tabs, Menu -->
             <LinearLayout
                 android:id="@+id/homeBottomBar"
                 android:layout_width="match_parent"
@@ -655,11 +674,6 @@
                 </FrameLayout>
             </LinearLayout>
 
-            <!-- Persistent Bottom Tab Group Bar (Visible when active tab belongs to a Tab Group) -->
-            <androidx.compose.ui.platform.ComposeView
-                android:id="@+id/tabGroupBottomBar"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content" />
 
         </LinearLayout>
 

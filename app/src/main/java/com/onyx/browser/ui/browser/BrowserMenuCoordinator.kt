@@ -48,6 +48,9 @@ class BrowserMenuCoordinator(
             onCloseTabClicked = {
                 this@BrowserMenuCoordinator.activity.closeCurrentTab()
             }
+            canGoForward = !isHome && (activeWebView?.canGoForward() ?: false)
+            onForwardClicked = { activeWebView?.goForward() }
+            onReloadClicked = { if (!isHome) activeWebView?.reload() }
             onDesktopSiteToggled = { enabled ->
                 // Set desktop mode explicitly scoped to the active tab, with automatic mobile subdomain translation
                 activeWebView?.setDesktopMode(enabled)

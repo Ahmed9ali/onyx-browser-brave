@@ -38,6 +38,7 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -1204,6 +1205,9 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
      * (matching the 1st reference image).
      */
     @OptIn(ExperimentalFoundationApi::class)
+    private fun groupDisplayTitle(title: String, count: Int): String =
+        if (title.isBlank() || title == "Tab Group") "$count ${if (count == 1) "tab" else "tabs"}" else title
+
     @Composable
     private fun TabGroupCard(
         group: TabGroupItem,
@@ -1219,14 +1223,15 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
     ) {
         val accentColor = MaterialTheme.colorScheme.primary
         val groupColor = parseHexColor(group.colorHex, Color(0xFF8AB4F8))
-        val containerBgColor = if (isGroupActive) accentColor else MaterialTheme.colorScheme.surfaceVariant
-        val titleColor = if (isGroupActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-        val outlineColor = if (isGroupActive) accentColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-        val emptySlotColor = if (isGroupActive) {
-            Color.White.copy(alpha = 0.18f)
+        val isDarkCard = MaterialTheme.colorScheme.background.luminance() < 0.5f
+        val containerBgColor = if (isDarkCard) {
+            androidx.compose.ui.graphics.lerp(Color(0xFF141416), groupColor, 0.42f)
         } else {
-            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+            androidx.compose.ui.graphics.lerp(Color.White, groupColor, 0.34f)
         }
+        val titleColor = if (isDarkCard) Color.White else Color(0xFF1B1B1F)
+        val outlineColor = if (isGroupActive) accentColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        val emptySlotColor = if (isDarkCard) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.55f)
 
         val coroutineScope = rememberCoroutineScope()
         var dragOffsetX by remember(group.id) { mutableFloatStateOf(0f) }
@@ -1364,7 +1369,7 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                         Spacer(modifier = Modifier.width(8.dp))
 
                         Text(
-                            text = group.title,
+                            text = groupDisplayTitle(group.title, groupTabs.size),
                             style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
                             fontWeight = FontWeight.SemiBold,
                             color = titleColor,
@@ -1550,7 +1555,7 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                 )
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 6.dp, vertical = 14.dp)
+                .padding(start = 14.dp, end = 14.dp, top = 56.dp, bottom = 88.dp)
         ) {
             Surface(
                 shape = RoundedCornerShape(28.dp),
@@ -1608,7 +1613,7 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
 
                                 // Tapping the group title opens the Edit Group Name dialog
                                 Text(
-                                    text = group.title,
+                                    text = groupDisplayTitle(group.title, groupTabs.size),
                                     style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurface,
@@ -1618,6 +1623,18 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                                         .clip(RoundedCornerShape(8.dp))
                                         .clickable(onClick = onEditGroupClick)
                                         .padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                            }
+
+                            IconButton(
+                                onClick = onAddTabInGroup,
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_add),
+                                    contentDescription = "New tab in group",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(24.dp)
                                 )
                             }
 
@@ -1642,7 +1659,7 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = "No tabs in this group. Tap + below to add one.",
+                                    text = "No tabs in this group. Tap + above to add one.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1663,7 +1680,7 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                                         start = 14.dp,
                                         end = 14.dp,
                                         top = 6.dp,
-                                        bottom = 92.dp
+                                        bottom = 18.dp
                                     ),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1716,32 +1733,6 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                         }
                     }
 
-                    // Bottom-Center Circular '+' Button to create a new tab inside this group
-                    Surface(
-                        shape = CircleShape,
-                        color = fabBgColor,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
-                        shadowElevation = 8.dp,
-                        tonalElevation = 0.dp,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 18.dp)
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onAddTabInGroup)
-                    ) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_add),
-                                contentDescription = "New tab in group",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -2428,85 +2419,60 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
         onNewTabClick: () -> Unit,
         onCloseAllTabsClick: () -> Unit
     ) {
+        var menuExpanded by remember { mutableStateOf(false) }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.background)
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 6.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
-            Row(
+            // Centred tonal "+" pill (Brave)
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .align(Alignment.Center)
+                    .size(width = 80.dp, height = 52.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .clickable(onClick = onNewTabClick),
+                contentAlignment = Alignment.Center
             ) {
-                // Clear History / Browsing Data — Solid squircle button (44dp x 44dp, radius 12dp)
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable(onClick = onClearDataClick),
-                    contentAlignment = Alignment.Center
-                ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_add),
+                    contentDescription = stringResource(R.string.new_tab),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+
+            Box(modifier = Modifier.align(Alignment.CenterEnd)) {
+                IconButton(onClick = { menuExpanded = true }) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_delete),
-                        contentDescription = stringResource(R.string.delete_browsing_data),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(22.dp)
+                        painter = painterResource(R.drawable.ic_more_vert),
+                        contentDescription = stringResource(R.string.menu),
+                        tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
-
-                // New Tab FAB — Solid circular FAB (48dp x 48dp) with primary accent color
-                FloatingActionButton(
-                    onClick = onNewTabClick,
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = Color.White,
-                    shape = CircleShape,
-                    elevation = FloatingActionButtonDefaults.elevation(
-                        defaultElevation = 2.dp,
-                        pressedElevation = 4.dp
-                    ),
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_add),
-                        contentDescription = stringResource(R.string.new_tab),
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
+                DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.delete_browsing_data)) },
+                        onClick = {
+                            menuExpanded = false
+                            onClearDataClick()
+                        }
                     )
-                }
-
-                // Close All Tabs — Solid squircle button (44dp x 44dp, radius 12dp)
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (hasTabs) MaterialTheme.colorScheme.surfaceVariant
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                        )
-                        .then(
-                            if (hasTabs) Modifier.clickable(onClick = onCloseAllTabsClick)
-                            else Modifier
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_tab_close),
-                        contentDescription = if (isViewingIncognito) {
-                            stringResource(R.string.close_all_incognito_tabs)
-                        } else {
-                            stringResource(R.string.close_all_tabs)
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (isViewingIncognito) stringResource(R.string.close_all_incognito_tabs)
+                                else stringResource(R.string.close_all_tabs)
+                            )
                         },
-                        tint = if (hasTabs) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                        },
-                        modifier = Modifier.size(22.dp)
+                        enabled = hasTabs,
+                        onClick = {
+                            menuExpanded = false
+                            onCloseAllTabsClick()
+                        }
                     )
                 }
             }
