@@ -1,0 +1,15 @@
+diff -ruN a/app/src/main/java/com/onyx/browser/ui/tabs/TabSwitcherBottomSheet.kt b/app/src/main/java/com/onyx/browser/ui/tabs/TabSwitcherBottomSheet.kt
+--- a/app/src/main/java/com/onyx/browser/ui/tabs/TabSwitcherBottomSheet.kt	2026-12-01 19:34:33.096449369 +0000
++++ b/app/src/main/java/com/onyx/browser/ui/tabs/TabSwitcherBottomSheet.kt	2026-12-01 19:34:33.373970194 +0000
+@@ -1204,10 +1204,10 @@
+      * Grid card representing a Tab Group with a 2x2 thumbnail preview of its member tabs
+      * (matching the 1st reference image).
+      */
+-    @OptIn(ExperimentalFoundationApi::class)
+     private fun groupDisplayTitle(title: String, count: Int): String =
+         if (title.isBlank() || title == "Tab Group") "$count ${if (count == 1) "tab" else "tabs"}" else title
+ 
++    @OptIn(ExperimentalFoundationApi::class)
+     @Composable
+     private fun TabGroupCard(
+         group: TabGroupItem,

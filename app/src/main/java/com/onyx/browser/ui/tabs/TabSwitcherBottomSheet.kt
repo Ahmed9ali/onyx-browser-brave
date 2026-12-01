@@ -1204,10 +1204,10 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
      * Grid card representing a Tab Group with a 2x2 thumbnail preview of its member tabs
      * (matching the 1st reference image).
      */
-    @OptIn(ExperimentalFoundationApi::class)
     private fun groupDisplayTitle(title: String, count: Int): String =
         if (title.isBlank() || title == "Tab Group") "$count ${if (count == 1) "tab" else "tabs"}" else title
 
+    @OptIn(ExperimentalFoundationApi::class)
     @Composable
     private fun TabGroupCard(
         group: TabGroupItem,
