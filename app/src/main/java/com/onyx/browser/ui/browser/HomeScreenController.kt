@@ -4,6 +4,7 @@ import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Toast
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.LifecycleCoroutineScope
 import androidx.recyclerview.widget.DefaultItemAnimator
 import androidx.recyclerview.widget.GridLayoutManager
@@ -41,6 +42,41 @@ class HomeScreenController(
         setupQuickActions()
         setupShortcuts()
         setupPrivacyStats()
+        setupHomeBottomBar()
+    }
+
+    /**
+     * Brave-style layout on the homepage: the top bar keeps only the search field and a bottom toolbar
+     * (Home, Bookmarks, Search, Tabs, Menu) takes over the buttons. They delegate to the existing top-bar
+     * buttons so every handler (long-press, badges, incognito) keeps working.
+     */
+    private fun setupHomeBottomBar() {
+        binding.btnBottomHome.setOnClickListener { binding.btnHome.performClick() }
+        binding.btnBottomHome.setOnLongClickListener { binding.btnHome.performLongClick() }
+        binding.btnBottomBookmarks.setOnClickListener { activity.openBookmarks() }
+        binding.btnBottomSearch.setOnClickListener { binding.etUrl.performClick() }
+        binding.btnBottomTabs.setOnClickListener { binding.btnTabSwitcher.performClick() }
+        binding.btnBottomTabs.setOnLongClickListener { binding.btnTabSwitcher.performLongClick() }
+        binding.btnBottomMenu.setOnClickListener { binding.btnMenu.performClick() }
+
+        binding.tvBottomTabCount.text = binding.tvTabCount.text
+        binding.tvTabCount.doAfterTextChanged { binding.tvBottomTabCount.text = it }
+
+        // Home visibility is toggled from several places, so just re-check after every layout pass.
+        binding.root.viewTreeObserver.addOnGlobalLayoutListener { syncHomeBars() }
+        syncHomeBars()
+    }
+
+    private fun syncHomeBars() {
+        val onHome = binding.homeLayout.root.visibility == View.VISIBLE
+        val searching = binding.btnSearchBack.visibility == View.VISIBLE
+        val showBottom = onHome && !searching && !preferences.isAddressBarAtBottom
+
+        val bottomVis = if (showBottom) View.VISIBLE else View.GONE
+        if (binding.homeBottomBar.visibility != bottomVis) binding.homeBottomBar.visibility = bottomVis
+        val topVis = if (showBottom) View.GONE else View.VISIBLE
+        if (binding.flNavAction.visibility != topVis) binding.flNavAction.visibility = topVis
+        if (binding.llTopActions.visibility != topVis) binding.llTopActions.visibility = topVis
     }
 
     /** Brave-style "Privacy Stats" card: trackers & ads blocked, estimated data and time saved. */

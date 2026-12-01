@@ -134,6 +134,7 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
     // State holders for Compose
     private val isViewingIncognitoState = mutableStateOf(false)
     private val undoMessageState = mutableStateOf<String?>(null)
+    private var customUndoAction: (() -> Unit)? = null
     private val snapshotRevision = mutableIntStateOf(0)
 
     fun refreshTabsList() {
@@ -296,6 +297,8 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
         var editingGroup by remember { mutableStateOf<TabGroupItem?>(null) }
         var initialTabForNewGroup by remember { mutableStateOf<TabItem?>(null) }
         var groupForColorPicker by remember { mutableStateOf<TabGroupItem?>(null) }
+        // Group just created by dropping one tab on another: name/colour dialog first, then an Undo toast
+        var pendingMergedGroupId by remember { mutableStateOf<String?>(null) }
 
         // Group options bottom sheet state
         var selectedGroupForOptions by remember { mutableStateOf<TabGroupItem?>(null) }
@@ -459,9 +462,20 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                         if (!isDismissing) {
                             val draggedId = dragged as String
                             if (isGroupGridKey(target)) {
-                                tabManager.addTabToGroupAtEnd(draggedId, groupIdFromGridKey(target))
+                                val targetGroupId = groupIdFromGridKey(target)
+                                tabManager.addTabToGroupAtEnd(draggedId, targetGroupId)
+                                val count = tabManager.getGroupTabCount(targetGroupId)
+                                showUndoToastWithMessage("$count tabs grouped") {
+                                    tabManager.removeTabFromGroupKeepPlace(draggedId)
+                                }
                             } else {
-                                tabManager.mergeTabsIntoNewGroup(draggedId, target as String)
+                                val created = tabManager.mergeTabsIntoNewGroup(draggedId, target as String)
+                                if (created != null) {
+                                    pendingMergedGroupId = created.id
+                                    editingGroup = created
+                                    initialTabForNewGroup = null
+                                    showGroupEditDialog = true
+                                }
                             }
                             refreshTabsList()
                         }
@@ -726,6 +740,13 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(10.dp))
                                         .clickable {
+                                            val custom = customUndoAction
+                                            if (custom != null) {
+                                                custom()
+                                                refreshTabsList()
+                                                dismissUndoToast(animate = true)
+                                                return@clickable
+                                            }
                                             val restoredBatch = tabManager.undoCloseTab()
                                             if (restoredBatch != null && restoredBatch.states.isNotEmpty()) {
                                                 refreshTabsList()
@@ -1093,12 +1114,16 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
                             showGroupEditDialog = false
                             editingGroup = null
                             initialTabForNewGroup = null
+                            announceMergedGroup(pendingMergedGroupId)
+                            pendingMergedGroupId = null
                             refreshTabsList()
                         },
                         onDismiss = {
                             showGroupEditDialog = false
                             editingGroup = null
                             initialTabForNewGroup = null
+                            announceMergedGroup(pendingMergedGroupId)
+                            pendingMergedGroupId = null
                         }
                     )
                 }
@@ -3398,6 +3423,15 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
         biometricPrompt.authenticate(promptInfo)
     }
 
+    private fun announceMergedGroup(groupId: String?) {
+        if (groupId == null) return
+        val count = tabManager.getGroupTabCount(groupId)
+        if (count == 0) return
+        showUndoToastWithMessage("$count tabs grouped") {
+            tabManager.ungroupAllInGroup(groupId)
+        }
+    }
+
     private fun showUndoToastForTab(tab: TabItem) {
         val rawTitle = tab.title.trim()
         val displayTitle = if (rawTitle.isNotBlank() && rawTitle != "New Tab") {
@@ -3423,8 +3457,9 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
         }
     }
 
-    private fun showUndoToastWithMessage(message: String) {
+    private fun showUndoToastWithMessage(message: String, onUndo: (() -> Unit)? = null) {
         undoDismissRunnable?.let { undoToastHandler.removeCallbacks(it) }
+        customUndoAction = onUndo
         undoMessageState.value = message
 
         val runnable = Runnable {
@@ -3440,6 +3475,7 @@ class TabSwitcherBottomSheet @JvmOverloads constructor(
             undoDismissRunnable = null
         }
         undoMessageState.value = null
+        customUndoAction = null
         tabManager.finalizeAllClosedTabs()
     }
 

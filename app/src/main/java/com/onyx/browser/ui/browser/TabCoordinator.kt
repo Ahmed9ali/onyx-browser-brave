@@ -1226,6 +1226,11 @@ class TabCoordinator(
         applyTabOrder(list.map { it.id }, isIncognito)
     }
 
+    fun getGroupTabCount(groupId: String): Int {
+        val list = if (isIncognitoGroup(groupId)) _incognitoTabs.value else _normalTabs.value
+        return list.count { it.groupId == groupId }
+    }
+
     /** Drop a tab onto an existing group: joins it and sits right after the group's last tab. */
     fun addTabToGroupAtEnd(tabId: String, groupId: String) {
         val tab = getTabById(tabId) ?: return

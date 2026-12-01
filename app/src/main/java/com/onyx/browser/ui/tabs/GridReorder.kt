@@ -1,22 +1,28 @@
 package com.onyx.browser.ui.tabs
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.grid.LazyGridItemInfo
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -27,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -82,6 +89,8 @@ internal class TabGridDragState(
     private var areaSize = IntSize.Zero
     private var reordered = false
     private var autoScrollJob: Job? = null
+    private var swapJob: Job? = null
+    private var pendingSwapKey: Any? = null
 
     var onLongPress: (Any) -> Unit = {}
     var onMerge: (dragged: Any, target: Any) -> Unit = { _, _ -> }
@@ -115,6 +124,18 @@ internal class TabGridDragState(
         return pointer - grabOffset - Offset(info.offset.x.toFloat(), info.offset.y.toFloat())
     }
 
+    /** Pivot (as a fraction of the card) under the finger, so the shrunken card stays attached to it. */
+    fun pivotFor(key: Any): TransformOrigin {
+        if (key != draggingKey) return TransformOrigin.Center
+        val info = infoFor(key) ?: return TransformOrigin.Center
+        val w = info.size.width.toFloat().coerceAtLeast(1f)
+        val h = info.size.height.toFloat().coerceAtLeast(1f)
+        return TransformOrigin(
+            (grabOffset.x / w).coerceIn(0f, 1f),
+            (grabOffset.y / h).coerceIn(0f, 1f)
+        )
+    }
+
     // ── gesture callbacks ───────────────────────────────────────────────────
 
     fun onDragStart(position: Offset, size: IntSize): Boolean {
@@ -146,6 +167,7 @@ internal class TabGridDragState(
     fun onDragEnd() {
         val key = draggingKey ?: return
         autoScrollJob?.cancel()
+        cancelPendingSwap()
         val merge = mergeTargetKey
         val outside = isOutside
         val movedFar = (pointer - startPointer).getDistance() > movedThresholdPx
@@ -181,6 +203,7 @@ internal class TabGridDragState(
 
     fun onDragCancel() {
         autoScrollJob?.cancel()
+        cancelPendingSwap()
         draggingKey = null
         mergeTargetKey = null
         isOutside = false
@@ -201,26 +224,56 @@ internal class TabGridDragState(
         val target = itemAt(pointer, exclude = dragKey)
         if (target == null) {
             mergeTargetKey = null
+            cancelPendingSwap()
             return
         }
 
         val cx = target.offset.x + target.size.width / 2f
         val cy = target.offset.y + target.size.height / 2f
-        val inCenter = abs(pointer.x - cx) < target.size.width * 0.3f &&
-            abs(pointer.y - cy) < target.size.height * 0.3f
+        val inCenter = abs(pointer.x - cx) < target.size.width * 0.36f &&
+            abs(pointer.y - cy) < target.size.height * 0.36f
 
         if (inCenter && canMerge(dragKey, target.key)) {
             mergeTargetKey = target.key
+            cancelPendingSwap()
             return
         }
         mergeTargetKey = null
 
+        // Reordering only happens after the finger rests on a card's edge for a moment, so the finger
+        // can travel across a card's centre (to merge) without the cards jumping out from under it.
+        if (pendingSwapKey != target.key) {
+            cancelPendingSwap()
+            val targetKey = target.key
+            pendingSwapKey = targetKey
+            swapJob = scope.launch {
+                delay(SWAP_DWELL_MS)
+                performSwap(targetKey)
+            }
+        }
+    }
+
+    private fun cancelPendingSwap() {
+        swapJob?.cancel()
+        swapJob = null
+        pendingSwapKey = null
+    }
+
+    private fun performSwap(targetKey: Any) {
+        val dragKey = draggingKey ?: return
+        pendingSwapKey = null
+        val stillThere = itemAt(pointer, exclude = dragKey)?.key == targetKey
+        if (!stillThere || mergeTargetKey != null) return
         val from = order.indexOf(dragKey)
-        val to = order.indexOf(target.key)
+        val to = order.indexOf(targetKey)
         if (from != -1 && to != -1 && from != to) {
             order.add(to, order.removeAt(from))
             reordered = true
         }
+    }
+
+    private companion object {
+        const val SWAP_DWELL_MS = 180L
     }
 
     // ── edge auto-scroll ────────────────────────────────────────────────────
@@ -296,35 +349,58 @@ private suspend fun AwaitPointerEventScope.awaitLongPressInitial(down: PointerIn
     return !cancelled && timedOut == null
 }
 
-/** Visual treatment for a grid item: lift while dragged, ring + grow while it's the merge target. */
+/**
+ * Visual treatment (Brave-like): the card being dragged shrinks to a small card that stays under the finger;
+ * the card it hovers over grows slightly and gets a ring to show it will merge.
+ */
 internal fun Modifier.tabDragVisual(
     key: Any,
     state: TabGridDragState,
     ringColor: Color,
     cornerRadiusPx: Float
-): Modifier = this
-    .zIndex(if (state.draggingKey == key) 1f else 0f)
-    .graphicsLayer {
-        if (state.draggingKey == key) {
-            val t = state.translationFor(key)
-            translationX = t.x
-            translationY = t.y
-            scaleX = 1.06f
-            scaleY = 1.06f
-            alpha = if (state.isOutside) 0.6f else 0.95f
-            shadowElevation = 24f
-        } else if (state.mergeTargetKey == key) {
-            scaleX = 1.05f
-            scaleY = 1.05f
+): Modifier = composed {
+    val isDragged = state.draggingKey == key
+    val isMergeTarget = state.mergeTargetKey == key
+    val dragScale by animateFloatAsState(
+        targetValue = if (isDragged) 0.6f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        label = "dragScale"
+    )
+    val targetScale by animateFloatAsState(
+        targetValue = if (isMergeTarget) 1.07f else 1f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+        label = "mergeTargetScale"
+    )
+    val ringAlpha by animateFloatAsState(
+        targetValue = if (isMergeTarget) 1f else 0f,
+        label = "mergeRingAlpha"
+    )
+
+    this
+        .zIndex(if (isDragged) 1f else 0f)
+        .graphicsLayer {
+            transformOrigin = state.pivotFor(key)
+            if (state.draggingKey == key) {
+                val t = state.translationFor(key)
+                translationX = t.x
+                translationY = t.y
+                scaleX = dragScale
+                scaleY = dragScale
+                alpha = if (state.isOutside) 0.6f else 0.95f
+                shadowElevation = 24f
+            } else {
+                scaleX = maxOf(dragScale, targetScale)
+                scaleY = maxOf(dragScale, targetScale)
+            }
         }
-    }
-    .drawWithContent {
-        drawContent()
-        if (state.mergeTargetKey == key) {
-            drawRoundRect(
-                color = ringColor,
-                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
-                style = Stroke(width = 3.dp.toPx())
-            )
+        .drawWithContent {
+            drawContent()
+            if (ringAlpha > 0.01f) {
+                drawRoundRect(
+                    color = ringColor.copy(alpha = ringAlpha),
+                    cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                    style = Stroke(width = 3.dp.toPx())
+                )
+            }
         }
-    }
+}
