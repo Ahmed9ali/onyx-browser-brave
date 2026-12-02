@@ -401,7 +401,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:lineSpacingExtra="2dp"
-                        android:text="Passkeys work with third-party password managers on Android 14+ (Bitwarden, Proton Pass, 1Password, KeePassDX, Enpass, Dashlane). Make sure passkey management is enabled in your password manager and in Android settings. If prompted by Bitwarden, tap Trust to allow Onyx Browser. Note: Google Password Manager restricts passkeys to Google-allowlisted browsers."
+                        android:text="Passkeys work with third-party password managers on Android 14+ (Bitwarden, Proton Pass, 1Password, KeePassDX, Enpass, Dashlane). Make sure passkey management is enabled in your password manager and in Android settings. If prompted by Bitwarden, tap Trust to allow Manta Browser. Note: Google Password Manager restricts passkeys to Google-allowlisted browsers."
                         android:textColor="?android:attr/textColorSecondary"
                         android:textSize="12sp" />
 

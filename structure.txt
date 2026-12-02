@@ -7,6 +7,10 @@
 │       ├── main
 │       │   ├── AndroidManifest.xml
 │       │   ├── assets
+│       │   │   ├── automation
+│       │   │   │   ├── automation_executor.js
+│       │   │   │   ├── automation_recorder.js
+│       │   │   │   └── automation_scanner.js
 │       │   │   ├── brave-resources.json
 │       │   │   ├── easylist_rules.txt
 │       │   │   ├── error_page.html
@@ -27,6 +31,33 @@
 │       │   │           └── browser
 │       │   │               ├── autofill
 │       │   │               │   └── AutofillHelper.kt
+│       │   │               ├── automation
+│       │   │               │   ├── AddDataChoiceScreen.kt
+│       │   │               │   ├── AutomationActivity.kt
+│       │   │               │   ├── AutomationBridge.kt
+│       │   │               │   ├── AutomationCompletedScreen.kt
+│       │   │               │   ├── AutomationEngine.kt
+│       │   │               │   ├── AutomationHomeScreen.kt
+│       │   │               │   ├── AutomationHud.kt
+│       │   │               │   ├── AutomationNavHost.kt
+│       │   │               │   ├── AutomationRunningScreen.kt
+│       │   │               │   ├── AutomationScriptRepository.kt
+│       │   │               │   ├── AutomationTheme.kt
+│       │   │               │   ├── CreateAutomationScreen.kt
+│       │   │               │   ├── DataGeneratorDialog.kt
+│       │   │               │   ├── DataGenerator.kt
+│       │   │               │   ├── GenerateDataScreen.kt
+│       │   │               │   ├── GroupDetailsScreen.kt
+│       │   │               │   ├── HudMode.kt
+│       │   │               │   ├── ImportScreen.kt
+│       │   │               │   ├── InAppDialogs.kt
+│       │   │               │   ├── MyDataScreen.kt
+│       │   │               │   ├── MyScriptsScreen.kt
+│       │   │               │   ├── PasteDataScreen.kt
+│       │   │               │   ├── RecordedStep.kt
+│       │   │               │   ├── ScriptDetailScreen.kt
+│       │   │               │   ├── SmartParser.kt
+│       │   │               │   └── VaultRepository.kt
 │       │   │               ├── BrowserApplication.kt
 │       │   │               ├── data
 │       │   │               │   ├── favicon
@@ -112,7 +143,6 @@
 │       │   │               │   │   ├── PageExportCoordinator.kt
 │       │   │               │   │   ├── PipController.kt
 │       │   │               │   │   ├── SearchController.kt
-│       │   │               │   │   ├── TabCoordinator.kt
 │       │   │               │   │   ├── ToolbarLayoutController.kt
 │       │   │               │   │   ├── WebChromeCoordinator.kt
 │       │   │               │   │   └── WebContextMenuCoordinator.kt
@@ -214,6 +244,8 @@
 │       │   │               │   ├── tabs
 │       │   │               │   │   ├── ClearBrowsingDataDialog.kt
 │       │   │               │   │   ├── CloseAllTabsDialog.kt
+│       │   │               │   │   ├── GridReorder.kt
+│       │   │               │   │   ├── TabCoordinator.kt
 │       │   │               │   │   ├── TabGroupBottomBar.kt
 │       │   │               │   │   ├── TabsAdapter.kt
 │       │   │               │   │   └── TabSwitcherBottomSheet.kt
@@ -227,6 +259,8 @@
 │       │   │               │   │   ├── BookmarksViewModel.kt
 │       │   │               │   │   ├── BrowserUiState.kt
 │       │   │               │   │   ├── BrowserViewModel.kt
+│       │   │               │   │   ├── BrowserWebViewClient.kt
+│       │   │               │   │   ├── BrowserWebView.kt
 │       │   │               │   │   ├── DownloadsViewModel.kt
 │       │   │               │   │   └── HistoryViewModel.kt
 │       │   │               │   └── widget
@@ -295,6 +329,8 @@
 │       │       ├── color
 │       │       │   └── tab_mode_icon_tint.xml
 │       │       ├── drawable
+│       │       │   ├── arrow_cool_down_24px.xml
+│       │       │   ├── arrow_warm_up_24px.xml
 │       │       │   ├── bg_address_bar_check_badge.xml
 │       │       │   ├── bg_address_bar_option_selected.xml
 │       │       │   ├── bg_address_bar_option_unselected.xml
@@ -316,6 +352,8 @@
 │       │       │   ├── bg_history_card_middle.xml
 │       │       │   ├── bg_history_card_top.xml
 │       │       │   ├── bg_history_icon_placeholder.xml
+│       │       │   ├── bg_home_card.xml
+│       │       │   ├── bg_home_wallpaper.xml
 │       │       │   ├── bg_material_box.xml
 │       │       │   ├── bg_notification_dot.xml
 │       │       │   ├── bg_pill_badge.xml
@@ -327,6 +365,7 @@
 │       │       │   ├── bg_search_bar.xml
 │       │       │   ├── bg_search_input.xml
 │       │       │   ├── bg_search_widget.xml
+│       │       │   ├── bg_shortcut_circle.xml
 │       │       │   ├── bg_tab_action_button.xml
 │       │       │   ├── bg_tab_badge.xml
 │       │       │   ├── bg_tab_count_box.xml
@@ -342,6 +381,7 @@
 │       │       │   ├── bg_widget_circle_button.xml
 │       │       │   ├── bg_widget_container.xml
 │       │       │   ├── bg_widget_pill.xml
+│       │       │   ├── ic_add_24.xml
 │       │       │   ├── ic_add_to_home_screen.xml
 │       │       │   ├── ic_add.xml
 │       │       │   ├── ic_alert_triangle.xml
@@ -349,10 +389,19 @@
 │       │       │   ├── ic_app_emblem.xml
 │       │       │   ├── ic_app_logo.xml
 │       │       │   ├── ic_arrow_back.xml
+│       │       │   ├── ic_arrow_left_24.xml
 │       │       │   ├── ic_aspect_ratio.xml
+│       │       │   ├── ic_automation_24.xml
 │       │       │   ├── ic_bell.xml
 │       │       │   ├── ic_block_element.xml
+│       │       │   ├── ic_bookmark_24.xml
+│       │       │   ├── ic_bookmark_add.xml
 │       │       │   ├── ic_bookmark_border.xml
+│       │       │   ├── ic_bookmark_filled.xml
+│       │       │   ├── ic_bookmark_remove.xml
+│       │       │   ├── ic_bookmarks_24.xml
+│       │       │   ├── ic_bookmarks_book.xml
+│       │       │   ├── ic_bookmark_solid_24.xml
 │       │       │   ├── ic_bookmark.xml
 │       │       │   ├── ic_bot.xml
 │       │       │   ├── ic_brand_facebook.xml
@@ -366,6 +415,7 @@
 │       │       │   ├── ic_brush.xml
 │       │       │   ├── ic_bug_report.xml
 │       │       │   ├── ic_camera.xml
+│       │       │   ├── ic_check_24.xml
 │       │       │   ├── ic_check.xml
 │       │       │   ├── ic_chevron_down.xml
 │       │       │   ├── ic_chevron_right.xml
@@ -375,7 +425,10 @@
 │       │       │   ├── ic_copy.xml
 │       │       │   ├── ic_delete.xml
 │       │       │   ├── ic_desktop.xml
+│       │       │   ├── ic_document_download_24.xml
+│       │       │   ├── ic_downloads_24.xml
 │       │       │   ├── ic_download.xml
+│       │       │   ├── ic_edit_24.xml
 │       │       │   ├── ic_edit.xml
 │       │       │   ├── ic_engine_bing.png
 │       │       │   ├── ic_engine_brave.png
@@ -387,6 +440,7 @@
 │       │       │   ├── ic_fast_forward.xml
 │       │       │   ├── ic_fast_rewind.xml
 │       │       │   ├── ic_file.xml
+│       │       │   ├── ic_fire_24.xml
 │       │       │   ├── ic_flash_off.xml
 │       │       │   ├── ic_flash_on.xml
 │       │       │   ├── ic_floating_window.xml
@@ -408,6 +462,7 @@
 │       │       │   ├── ic_link.xml
 │       │       │   ├── ic_location.xml
 │       │       │   ├── ic_lock.xml
+│       │       │   ├── ic_menu_hamburger_24.xml
 │       │       │   ├── ic_mic.xml
 │       │       │   ├── ic_more_vert.xml
 │       │       │   ├── ic_network.xml
@@ -426,8 +481,10 @@
 │       │       │   ├── ic_sensors.xml
 │       │       │   ├── ic_settings.xml
 │       │       │   ├── ic_share.xml
+│       │       │   ├── ic_shield_check_small.xml
 │       │       │   ├── ic_shield_lock.xml
 │       │       │   ├── ic_shield.xml
+│       │       │   ├── ic_shred_data.xml
 │       │       │   ├── ic_sun.xml
 │       │       │   ├── ic_tab_close.xml
 │       │       │   ├── ic_tablet.xml
@@ -442,6 +499,7 @@
 │       │       │   ├── ic_volume.xml
 │       │       │   ├── ic_web.xml
 │       │       │   ├── ic_wifi.xml
+│       │       │   ├── play_arrow_24px.xml
 │       │       │   ├── vector_phone_bottom_silhouette.xml
 │       │       │   └── vector_phone_top_silhouette.xml
 │       │       ├── layout
@@ -531,6 +589,7 @@
 │       │       │   ├── item_tab.xml
 │       │       │   ├── item_user_agent_template.xml
 │       │       │   ├── item_userscript.xml
+│       │       │   ├── popup_bookmark_menu.xml
 │       │       │   ├── popup_search_engine_picker.xml
 │       │       │   ├── popup_tab_switcher_menu.xml
 │       │       │   └── widget_search_bar.xml
@@ -689,7 +748,6 @@
 │       │   ├── bench_rules.rs
 │       │   ├── bench_serialization.rs
 │       │   └── bench_url.rs
-│       ├── Cargo.lock
 │       ├── Cargo.toml
 │       ├── CHANGELOG.md
 │       ├── data
@@ -698,7 +756,6 @@
 │       │   │   ├── brave-resources.json
 │       │   │   ├── brave-unbreak.txt
 │       │   │   └── coin-miners.txt
-│       │   ├── easylist-parse-errors.log
 │       │   ├── easylist.to
 │       │   │   ├── easylist
 │       │   │   │   ├── easylist.txt
@@ -711,7 +768,6 @@
 │       │   ├── regression-testing
 │       │   │   ├── easylist.txt
 │       │   │   └── easyprivacy.txt
-│       │   ├── requests.json
 │       │   ├── slim-list.txt
 │       │   ├── test
 │       │   │   ├── abpjf.txt
@@ -777,7 +833,6 @@
 │       │   │   ├── spam404-main-blacklist.txt
 │       │   │   ├── top500-sitelist.txt
 │       │   │   └── ublock-unbreak.txt
-│       │   ├── ublock-matches.tsv
 │       │   ├── uBlockOrigin
 │       │   │   ├── badware.txt
 │       │   │   ├── filters.txt
@@ -828,7 +883,6 @@
 │       ├── LICENSE
 │       ├── .npmignore
 │       ├── package.json
-│       ├── package-lock.json
 │       ├── README.md
 │       ├── rustfmt.toml
 │       ├── rust-toolchain.toml
@@ -923,7 +977,7 @@
 │               └── utils.rs
 ├── .github
 │   └── workflows
-│       └── build,yml
+│       └── build-apk.yml
 ├── gradle
 │   ├── libs.versions.toml
 │   └── wrapper
@@ -933,12 +987,19 @@
 ├── gradlew
 ├── gradlew.bat
 ├── LICENSE
+├── metadata.json
 ├── patches
 │   └── adblock-rust.patch
+├── public
+│   └── assets
+│       └── aistudio
+│           ├── Screenshot_20261202_091954_497c77bc.jpg
+│           ├── Screenshot_20261202_104708_9a2a3ea1.jpg
+│           ├── Screenshot_20261202_104713_31fbbb0e.jpg
+│           ├── Screenshot_20261202_104756_2136f606.jpg
+│           └── Screenshot_20261202_111227_7e08ab51.jpg
 ├── README.md
 ├── rust_engine
-│   ├── adblock-rust -> ../external/adblock-rust
-│   ├── Cargo.lock
 │   ├── Cargo.toml
 │   └── src
 │       └── lib.rs
@@ -952,4 +1013,4 @@
 ├── settings.gradle.kts
 └── structure.txt
 
-148 directories, 805 files
+152 directories, 862 files

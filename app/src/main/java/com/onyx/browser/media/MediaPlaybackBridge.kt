@@ -37,7 +37,7 @@ class MediaPlaybackBridge(private val context: Context, private val webView: and
         @Volatile var currentPositionMs: Long = 0L
         @Volatile var currentDurationMs: Long = 0L
         @Volatile var currentTitle: String = "Web Media"
-        @Volatile var currentArtist: String = "Onyx Browser"
+        @Volatile var currentArtist: String = "Manta Browser"
         @Volatile var currentArtworkUrl: String? = null
 
         @Volatile var isAppInBackground: Boolean = false
@@ -115,7 +115,7 @@ class MediaPlaybackBridge(private val context: Context, private val webView: and
             currentPositionMs = 0L
             currentDurationMs = 0L
             currentTitle = "Web Media"
-            currentArtist = "Onyx Browser"
+            currentArtist = "Manta Browser"
             currentArtworkUrl = null
 
             android.os.Handler(android.os.Looper.getMainLooper()).post {
@@ -305,7 +305,7 @@ class MediaPlaybackBridge(private val context: Context, private val webView: and
         currentDurationMs = (durationSec * 1000).toLong().coerceAtLeast(0L)
 
         val cleanTitle = sanitizeMediaText(title, "Web Media") ?: "Web Media"
-        val cleanArtist = sanitizeMediaText(artist, "Onyx Browser") ?: "Onyx Browser"
+        val cleanArtist = sanitizeMediaText(artist, "Manta Browser") ?: "Manta Browser"
         currentTitle = cleanTitle
         currentArtist = cleanArtist
         val cleanArtwork = sanitizeArtworkUrl(artworkUrl)
@@ -377,7 +377,7 @@ class MediaPlaybackBridge(private val context: Context, private val webView: and
         isAudioOrVideoPlaying = true
 
         val cleanTitle = sanitizeMediaText(title, "Web Media") ?: "Web Media"
-        val cleanArtist = sanitizeMediaText(artist, "Onyx Browser") ?: "Onyx Browser"
+        val cleanArtist = sanitizeMediaText(artist, "Manta Browser") ?: "Manta Browser"
         currentTitle = cleanTitle
         currentArtist = cleanArtist
 

@@ -668,7 +668,7 @@ class MediaPlaybackService : Service() {
         @Volatile var isServiceRunning: Boolean = false
         @Volatile var isMediaPlaying: Boolean = false
         @Volatile var currentTitle: String = "Web Media"
-        @Volatile var currentArtist: String = "Onyx Browser"
+        @Volatile var currentArtist: String = "Manta Browser"
         @Volatile var currentArtworkUrl: String? = null
         @Volatile var currentArtworkBitmap: Bitmap? = null
         @Volatile var currentPositionMs: Long = 0L
@@ -701,7 +701,7 @@ class MediaPlaybackService : Service() {
             isPlaying: Boolean = true
         ) {
             currentTitle = title.ifBlank { "Web Media" }
-            currentArtist = artist.ifBlank { "Onyx Browser" }
+            currentArtist = artist.ifBlank { "Manta Browser" }
             currentArtworkUrl = artworkUrl
             currentPositionMs = positionMs
             currentDurationMs = durationMs
@@ -809,7 +809,7 @@ class MediaPlaybackService : Service() {
             isServiceRunning = false
             currentArtworkBitmap = null
             currentTitle = "Web Media"
-            currentArtist = "Onyx Browser"
+            currentArtist = "Manta Browser"
             currentArtworkUrl = null
             currentPositionMs = 0L
             currentDurationMs = 0L

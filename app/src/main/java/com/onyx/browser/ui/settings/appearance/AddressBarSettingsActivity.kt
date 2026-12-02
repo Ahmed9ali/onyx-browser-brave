@@ -26,11 +26,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.UnfoldLess
+import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,13 +43,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.onyx.browser.data.preferences.BrowserPreferences
-import com.onyx.browser.ui.components.CardContainer
-import com.onyx.browser.ui.components.SwitchPreference
 import com.onyx.browser.ui.components.AppTopBar
+import com.onyx.browser.ui.components.CardContainer
+import com.onyx.browser.ui.components.ExpressiveSectionHeader
+import com.onyx.browser.ui.components.SwitchPreference
 import com.onyx.browser.ui.theme.OnyxTheme
 
 class AddressBarSettingsActivity : ComponentActivity() {
@@ -112,6 +117,7 @@ fun AddressBarSettingsScreen(
         topBar = {
             AppTopBar(
                 title = "Address Bar Position",
+                subtitle = "Toolbar placement & behavior",
                 onBackClick = onBackClick
             )
         },
@@ -124,18 +130,28 @@ fun AddressBarSettingsScreen(
                 .verticalScroll(scrollState)
                 .padding(bottom = 32.dp)
         ) {
-            CategoryHeader("Placement")
+            ExpressiveSectionHeader(
+                title = "Placement",
+                icon = Icons.Default.ViewAgenda
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(24.dp)),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 AddressBarPositionCard(
                     title = "Top",
                     subtitle = "Classic desktop style",
                     isAddressBarBottom = false,
                     isSelected = !isBottom,
+                    shape = RoundedCornerShape(
+                        topStart = 24.dp,
+                        bottomStart = 24.dp,
+                        topEnd = 6.dp,
+                        bottomEnd = 6.dp
+                    ),
                     onClick = { onPositionSelect(false) },
                     modifier = Modifier.weight(1f)
                 )
@@ -145,16 +161,26 @@ fun AddressBarSettingsScreen(
                     subtitle = "One-hand thumb friendly",
                     isAddressBarBottom = true,
                     isSelected = isBottom,
+                    shape = RoundedCornerShape(
+                        topStart = 6.dp,
+                        bottomStart = 6.dp,
+                        topEnd = 24.dp,
+                        bottomEnd = 24.dp
+                    ),
                     onClick = { onPositionSelect(true) },
                     modifier = Modifier.weight(1f)
                 )
             }
 
-            CategoryHeader("Toolbar Controls")
+            ExpressiveSectionHeader(
+                title = "Toolbar Controls",
+                icon = Icons.Default.Tune
+            )
             CardContainer {
                 SwitchPreference(
                     title = "Replace Home with Refresh",
                     subtitle = "Display reload action instead of home button on the address bar",
+                    icon = Icons.Default.Refresh,
                     checked = isHomeRefresh,
                     onCheckedChange = onHomeRefreshChange
                 )
@@ -162,6 +188,7 @@ fun AddressBarSettingsScreen(
                 SwitchPreference(
                     title = "Auto-Hide Toolbar on Scroll",
                     subtitle = "Dynamically collapse the address bar when scrolling down webpages",
+                    icon = Icons.Default.UnfoldLess,
                     checked = isAutoHide,
                     onCheckedChange = onAutoHideChange
                 )
@@ -176,57 +203,58 @@ private fun AddressBarPositionCard(
     subtitle: String,
     isAddressBarBottom: Boolean,
     isSelected: Boolean,
+    shape: Shape,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val activeColor = MaterialTheme.colorScheme.primary
-    val borderColor by animateColorAsState(
-        targetValue = if (isSelected) activeColor else MaterialTheme.colorScheme.outline,
+    val containerColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            activeColor.copy(alpha = 0.14f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
         animationSpec = spring(),
-        label = "borderColor"
+        label = "containerColor"
     )
 
-    Card(
+    Surface(
         modifier = modifier
-            .clip(MaterialTheme.shapes.medium)
+            .clip(shape)
             .clickable(onClick = onClick),
-        shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        border = BorderStroke(if (isSelected) 2.dp else 1.dp, borderColor)
+        shape = shape,
+        color = containerColor,
+        border = if (isSelected) BorderStroke(1.5.dp, activeColor) else null
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Phone Miniature Preview
             Box(
                 modifier = Modifier
-                    .width(72.dp)
-                    .height(110.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .width(76.dp)
+                    .height(114.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .padding(4.dp)
             ) {
-                // Mock web content
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(MaterialTheme.colorScheme.background)
                 )
 
-                // Mock Address bar representation
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(16.dp)
                         .align(if (isAddressBarBottom) Alignment.BottomCenter else Alignment.TopCenter)
                         .padding(horizontal = 4.dp, vertical = 2.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(RoundedCornerShape(5.dp))
                         .background(if (isSelected) activeColor else MaterialTheme.colorScheme.outline)
                 )
             }
@@ -239,7 +267,7 @@ private fun AddressBarPositionCard(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
                     color = if (isSelected) activeColor else MaterialTheme.colorScheme.onSurface
                 )
 
@@ -247,7 +275,7 @@ private fun AddressBarPositionCard(
                     Spacer(modifier = Modifier.width(6.dp))
                     Box(
                         modifier = Modifier
-                            .size(16.dp)
+                            .size(18.dp)
                             .clip(CircleShape)
                             .background(activeColor),
                         contentAlignment = Alignment.Center
@@ -264,21 +292,10 @@ private fun AddressBarPositionCard(
 
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp)
             )
         }
     }
-}
-
-@Composable
-private fun CategoryHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 24.dp, top = 16.dp, bottom = 6.dp)
-    )
 }

@@ -162,6 +162,7 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
     private var lastAccentColor: String = ""
     private var pendingNightModeRecreate: Boolean = false
     private var isLaunchingChildActivity: Boolean = false
+    private val rendererCrashTimestamps = mutableMapOf<String, MutableList<Long>>()
     private var isToolbarHidden: Boolean
         get() = if (::toolbarLayoutDelegate.isInitialized) toolbarLayoutDelegate.isToolbarHidden else false
         set(value) {
@@ -576,8 +577,13 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
         }
     }
 
-    fun openBookmarks() {
-        bookmarksLauncher.launch(Intent(this, BookmarksActivity::class.java))
+    fun openBookmarks(openAddDialog: Boolean = false) {
+        val intent = Intent(this, BookmarksActivity::class.java).apply {
+            if (openAddDialog) {
+                putExtra(BookmarksActivity.EXTRA_OPEN_ADD_DIALOG, true)
+            }
+        }
+        bookmarksLauncher.launch(intent)
     }
 
     fun openHistory() {
@@ -686,7 +692,7 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
             onEditUrlInSearchBar = { url -> editUrlInSearchBar(url) }
         )
 
-        applyToolbarPosition(preferences.isAddressBarAtBottom, initial = true)
+        applyToolbarPosition(preferences.isAddressBarAtBottom && binding.homeLayout.root.visibility != View.VISIBLE, initial = true)
 
         try {
             startService(Intent(this, com.onyx.browser.privacy.ClearOnExitService::class.java))
@@ -739,7 +745,7 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
 
             val baseBottomPaddingPx = (8 * resources.displayMetrics.density).toInt()
             val topPaddingPx = (6 * resources.displayMetrics.density).toInt()
-            val isBottom = preferences.isAddressBarAtBottom
+            val isBottom = preferences.isAddressBarAtBottom && binding.homeLayout.root.visibility != View.VISIBLE
 
             if (isBottom) {
                 if (imeInsets.bottom > 0) {
@@ -902,6 +908,7 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
                 binding.statusBarSpace.visibility = View.GONE
                 binding.topBar.visibility = View.GONE
                 binding.topBarDivider.visibility = View.GONE
+                binding.homeBottomBar.visibility = View.GONE
                 binding.tabGroupBottomBar.visibility = View.GONE
                 binding.homeLayout.root.visibility = View.GONE
                 binding.fullscreenControlsOverlay.visibility = View.GONE
@@ -911,10 +918,6 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
             },
             onRestoreUiFromPip = { isCustomVideo ->
                 if (!isCustomVideo) {
-                    binding.contentContainer.setPadding(0, 0, 0, if (preferences.isAddressBarAtBottom) 0 else lastNavBarBottomInset)
-                    if (lastStatusBarTopInset > 0) {
-                        binding.statusBarSpace.visibility = View.VISIBLE
-                    }
                     val activeTab = tabManager.activeTab.value
                     if (activeTab != null && activeTab.url.isNotBlank() &&
                         !activeTab.url.startsWith("onyx://") && !activeTab.url.startsWith("about:")) {
@@ -924,7 +927,15 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
                         binding.homeLayout.root.visibility = View.VISIBLE
                         binding.webViewContainer.visibility = View.GONE
                     }
+                    val effectiveBottom = preferences.isAddressBarAtBottom && binding.homeLayout.root.visibility != View.VISIBLE
+                    binding.contentContainer.setPadding(0, 0, 0, if (effectiveBottom) 0 else lastNavBarBottomInset)
+                    if (lastStatusBarTopInset > 0) {
+                        binding.statusBarSpace.visibility = View.VISIBLE
+                    }
                     binding.tabGroupBottomBar.visibility = if (searchController.isSearchMode) View.GONE else View.VISIBLE
+                    if (::homeScreenController.isInitialized) {
+                        homeScreenController.syncHomeBars()
+                    }
                     ViewCompat.requestApplyInsets(binding.mainRoot)
                 }
             }
@@ -953,12 +964,17 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
     }
 
     fun applyAddressBarPositionLayout(isBottom: Boolean = preferences.isAddressBarAtBottom, initial: Boolean = false) {
-        applyToolbarPosition(isBottom, initial)
+        val effectiveBottom = isBottom && binding.homeLayout.root.visibility != View.VISIBLE
+        applyToolbarPosition(effectiveBottom, initial)
     }
 
     fun applyToolbarPosition(isBottom: Boolean, initial: Boolean = false) {
+        val effectiveBottom = isBottom && binding.homeLayout.root.visibility != View.VISIBLE
         if (::toolbarLayoutDelegate.isInitialized) {
-            toolbarLayoutDelegate.applyToolbarPosition(isBottom, lastNavBarBottomInset, initial)
+            toolbarLayoutDelegate.applyToolbarPosition(effectiveBottom, lastNavBarBottomInset, initial)
+        }
+        if (::homeScreenController.isInitialized) {
+            homeScreenController.syncHomeBars()
         }
         if (::browserViewModel.isInitialized) {
             browserViewModel.refreshPreferences()
@@ -1092,6 +1108,11 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
 
         binding.btnVoiceSearch.setOnClickListener {
             launchVoiceSearch()
+        }
+
+        binding.btnAutomation.setOnClickListener {
+            com.onyx.browser.automation.AutomationEngine.init(applicationContext)
+            com.onyx.browser.automation.AutomationEngine.onOmnibarBotIconClicked()
         }
 
         binding.etUrl.setOnEditorActionListener { _, actionId, event ->
@@ -1239,44 +1260,54 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
 
         // Long-Press Tab Switcher: Quick Tab Actions Menu
         binding.btnTabSwitcher.setOnLongClickListener { view ->
-            val popup = androidx.appcompat.widget.PopupMenu(this, view)
-            popup.menu.add(0, 1, 0, R.string.new_tab).setIcon(R.drawable.ic_add)
-            popup.menu.add(0, 2, 1, R.string.new_incognito_tab).setIcon(R.drawable.ic_incognito)
-            if (tabManager.activeTab.value != null && binding.homeLayout.root.visibility != View.VISIBLE) {
-                popup.menu.add(0, 3, 2, R.string.close_tab).setIcon(R.drawable.ic_close)
-            }
-            try {
-                val fieldMPopup = popup.javaClass.getDeclaredField("mPopup")
-                fieldMPopup.isAccessible = true
-                val mPopup = fieldMPopup.get(popup)
-                mPopup.javaClass.getMethod("setForceShowIcon", Boolean::class.java).invoke(mPopup, true)
-            } catch (_: Throwable) {}
-
-            popup.setOnMenuItemClickListener { item ->
-                when (item.itemId) {
-                    1 -> {
-                        openNewTab(isIncognito = false)
-                        true
-                    }
-                    2 -> {
-                        openNewTab(isIncognito = true)
-                        true
-                    }
-                    3 -> {
-                        closeCurrentTab()
-                        true
-                    }
-                    else -> false
-                }
-            }
-            popup.show()
-            true
+            showTabSwitcherQuickMenu(view)
         }
 
         // Three-Dot Menu Button
         binding.btnMenu.setOnClickListener {
             showMenuBottomSheet()
         }
+    }
+
+    fun enterSearchMode() {
+        if (::searchController.isInitialized && !searchController.isSearchMode) {
+            searchController.enterSearchMode()
+        }
+    }
+
+    fun showTabSwitcherQuickMenu(anchorView: View): Boolean {
+        val popup = androidx.appcompat.widget.PopupMenu(this, anchorView)
+        popup.menu.add(0, 1, 0, R.string.new_tab).setIcon(R.drawable.ic_add)
+        popup.menu.add(0, 2, 1, R.string.new_incognito_tab).setIcon(R.drawable.ic_incognito)
+        if (tabManager.activeTab.value != null && binding.homeLayout.root.visibility != View.VISIBLE) {
+            popup.menu.add(0, 3, 2, R.string.close_tab).setIcon(R.drawable.ic_close)
+        }
+        try {
+            val fieldMPopup = popup.javaClass.getDeclaredField("mPopup")
+            fieldMPopup.isAccessible = true
+            val mPopup = fieldMPopup.get(popup)
+            mPopup.javaClass.getMethod("setForceShowIcon", Boolean::class.java).invoke(mPopup, true)
+        } catch (_: Throwable) {}
+
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> {
+                    openNewTab(isIncognito = false)
+                    true
+                }
+                2 -> {
+                    openNewTab(isIncognito = true)
+                    true
+                }
+                3 -> {
+                    closeCurrentTab()
+                    true
+                }
+                else -> false
+            }
+        }
+        popup.show()
+        return true
     }
 
     private fun setupHomepageInteractions() {
@@ -1367,11 +1398,6 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
                     val isPlayingMedia = preferences.isBackgroundPlayEnabled && (previousTabId == MediaPlaybackBridge.currentPlayingTabId)
                     if (!isPlayingMedia) {
                         outgoingWebView.onPause()
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            try {
-                                outgoingWebView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
-                            } catch (_: Throwable) {}
-                        }
                     } else {
                         outgoingWebView.resumeTimers()
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1462,6 +1488,12 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
         binding.homeLayout.root.visibility = if (inPip) View.GONE else View.VISIBLE
         binding.webViewContainer.visibility = View.GONE
         binding.tabGroupBottomBar.visibility = if (inPip || customVideoView != null || (::searchController.isInitialized && searchController.isSearchMode)) View.GONE else View.VISIBLE
+        if (lastAddressBarAtBottom == true) {
+            applyToolbarPosition(false)
+        }
+        if (::homeScreenController.isInitialized) {
+            homeScreenController.syncHomeBars()
+        }
         binding.etUrl.setText("")
         binding.ivSslLock.visibility = View.GONE
         binding.progressBar.visibility = View.GONE
@@ -1516,6 +1548,12 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
         binding.homeLayout.root.visibility = View.GONE
         binding.webViewContainer.visibility = View.VISIBLE
         binding.tabGroupBottomBar.visibility = if (inPip || customVideoView != null || (::searchController.isInitialized && searchController.isSearchMode)) View.GONE else View.VISIBLE
+        if (lastAddressBarAtBottom != preferences.isAddressBarAtBottom) {
+            applyToolbarPosition(preferences.isAddressBarAtBottom)
+        }
+        if (::homeScreenController.isInitialized) {
+            homeScreenController.syncHomeBars()
+        }
 
         updateIncognitoUI(tab.isIncognito)
 
@@ -1574,17 +1612,17 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
 
     private fun attachWebViewToContainer(webView: BrowserWebView) {
         if (webView.parent != binding.webViewContainer) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try {
+                    webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                } catch (_: Throwable) {}
+            }
             val currentChild = if (binding.webViewContainer.childCount > 0) {
                 binding.webViewContainer.getChildAt(0) as? BrowserWebView
             } else null
             val isPlayingCurrent = preferences.isBackgroundPlayEnabled && (currentChild?.tabId == MediaPlaybackBridge.currentPlayingTabId)
             if (!isPlayingCurrent) {
                 currentChild?.onPause()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    try {
-                        currentChild?.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
-                    } catch (_: Throwable) {}
-                }
             } else {
                 currentChild?.resumeTimers()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -1616,12 +1654,15 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
             )
 
             setupWebViewClients(webView)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                try {
-                    webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
-                } catch (_: Throwable) {}
-            }
             webView.onResume()
+
+            // Automation: scope the engine to the tab now on screen
+            try {
+                com.onyx.browser.automation.AutomationEngine.init(applicationContext)
+                com.onyx.browser.automation.AutomationEngine.setActiveTab(webView.tabId)
+                com.onyx.browser.automation.AutomationEngine.attachWebView(webView, webView.tabId)
+                com.onyx.browser.automation.AutomationEngine.injectScanner()
+            } catch (_: Throwable) {}
         }
     }
 
@@ -2040,10 +2081,28 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
     override fun onRendererCrash(tabId: String) {
         runOnUiThread {
             tabManager.handleRendererCrash(tabId)
-            val currentTab = tabManager.activeTab.value
-            if (currentTab != null && currentTab.id == tabId) {
-                currentDisplayedTabId = null
-                displayTab(currentTab)
+            if (isFinishing || isDestroyed) return@runOnUiThread
+
+            val now = android.os.SystemClock.elapsedRealtime()
+            val history = rendererCrashTimestamps.getOrPut(tabId) { mutableListOf() }
+            history.removeAll { now - it > 15_000L }
+            history.add(now)
+            val isCrashLoop = history.size >= 2
+
+            // Defer WebView recreation until after onRenderProcessGone returns to Chromium
+            binding.webViewContainer.post {
+                if (isFinishing || isDestroyed) return@post
+                val currentTab = tabManager.activeTab.value
+                if (currentTab != null && currentTab.id == tabId) {
+                    currentDisplayedTabId = null
+                    if (isCrashLoop) {
+                        rendererCrashTimestamps.remove(tabId)
+                        Toast.makeText(this, "Page stopped responding. Tap reload to retry.", Toast.LENGTH_SHORT).show()
+                        showHomeScreen()
+                    } else {
+                        displayTab(currentTab)
+                    }
+                }
             }
         }
     }
@@ -2135,13 +2194,20 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
             else -> url
         }
 
+        if (::homeScreenController.isInitialized) {
+            homeScreenController.syncBottomBookmarkState()
+        }
+
         if (displayUrl.isBlank() || displayUrl.startsWith("about:blank", ignoreCase = true) || displayUrl.startsWith("data:") || displayUrl.startsWith("file:///android_asset/") || displayUrl.startsWith("file:///android_res/")) {
             binding.etUrl.setText("")
             binding.ivSslLock.visibility = View.GONE
+            binding.btnAutomation.visibility = View.GONE
             updateHomeButtonAppearance(displayUrl)
             return
         }
 
+        binding.btnAutomation.visibility =
+            if (::searchController.isInitialized && searchController.isSearchMode) View.GONE else View.VISIBLE
         val isHttps = displayUrl.startsWith("https://")
         binding.ivSslLock.visibility = if (isHttps) View.VISIBLE else View.GONE
 
@@ -2202,8 +2268,9 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
     }
 
     private fun updateTabBadgeCount() {
-        val count = tabManager.getOpenTabCount()
-        binding.tvTabCount.text = count.toString()
+        val count = tabManager.getOpenTabCount().toString()
+        binding.tvTabCount.text = count
+        binding.tvBottomTabCount.text = count
     }
 
     fun checkNotificationPermissionForDownloads() {
@@ -2418,7 +2485,9 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
 
     fun updateMenuUpdateBadge() {
         val hasUpdate = AppUpdateManager.getCachedUpdate(this) != null
-        binding.badgeMenuUpdate.visibility = if (hasUpdate) View.VISIBLE else View.GONE
+        val vis = if (hasUpdate) View.VISIBLE else View.GONE
+        binding.badgeMenuUpdate.visibility = vis
+        binding.badgeBottomMenuUpdate.visibility = vis
     }
 
     private fun setupAppUpdateChecker() {
@@ -2475,8 +2544,10 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
             AppUpdatePromptHelper.showUpdateAvailableDialog(this, updateInfo)
         }.setActionTextColor(AccentColorManager.getAccentColor(this))
 
-        if (preferences.isAddressBarAtBottom) {
+        if (preferences.isAddressBarAtBottom && binding.homeLayout.root.visibility != View.VISIBLE) {
             snackbar.anchorView = binding.topBar
+        } else if (binding.homeBottomBar.visibility == View.VISIBLE) {
+            snackbar.anchorView = binding.homeBottomBar
         }
         snackbar.show()
     }
@@ -2981,7 +3052,7 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
                     wv.onPause()
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         try {
-                            wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
+                            wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, false)
                         } catch (_: Throwable) {}
                     }
                 }
@@ -2993,10 +3064,12 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
                 mediaTabWv?.evaluateJavascript(MediaPlaybackManager.pauseAllMediaScript, null)
             }
             tabManager.getActiveWebView()?.onPause()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // Keep renderer priority IMPORTANT while navigating to internal child screens (Settings, Bookmarks, etc.)
+            // so the OS does not kill the shared Chromium renderer while the app is still in the foreground.
+            if (!isLaunchingChildActivity && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 tabManager.getAllWebViews().forEach { wv ->
                     try {
-                        wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
+                        wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, false)
                     } catch (_: Throwable) {}
                 }
             }
@@ -3069,9 +3142,12 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
         // 2. Sync search engine, address bar position & update home widgets
         updateSearchEngineIcon()
         updateHomeButtonAppearance()
-        val currentAddressBarAtBottom = preferences.isAddressBarAtBottom
+        val currentAddressBarAtBottom = preferences.isAddressBarAtBottom && binding.homeLayout.root.visibility != View.VISIBLE
         if (lastAddressBarAtBottom != null && lastAddressBarAtBottom != currentAddressBarAtBottom) {
             applyToolbarPosition(currentAddressBarAtBottom)
+        }
+        if (::homeScreenController.isInitialized) {
+            homeScreenController.syncHomeBars()
         }
         if (::browserViewModel.isInitialized) {
             browserViewModel.refreshPreferences()
@@ -3089,6 +3165,11 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
         // 4. Sync webview settings
         isSystemDialogOrChooserPending = false
         val wv = tabManager.getActiveWebView()
+        if (wv != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            } catch (_: Throwable) {}
+        }
         wv?.onResume()
         wv?.applyUserAgentForUrl(wv.url ?: "")
         if (wv != null) {

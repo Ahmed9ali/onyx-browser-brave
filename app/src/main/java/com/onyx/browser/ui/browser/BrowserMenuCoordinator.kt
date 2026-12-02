@@ -36,6 +36,7 @@ class BrowserMenuCoordinator(
 
     fun showMenuBottomSheet() {
         if (activity.isFinishing || activity.isDestroyed) return
+        if (activity.supportFragmentManager.findFragmentByTag(MenuBottomSheet.TAG) != null) return
         val activeTab = activity.tabManager.activeTab.value
         val activeWebView = activity.tabManager.getActiveWebView()
         val isHome = (binding.homeLayout.root.visibility == View.VISIBLE) || activeTab?.url.isNullOrBlank()
@@ -45,12 +46,28 @@ class BrowserMenuCoordinator(
             currentUrl = activeTab?.url ?: ""
             currentTitle = activeTab?.title ?: ""
             isDesktopSiteEnabled = activeWebView?.isDesktopModeEnabledForCurrentPage() ?: false
+            canGoForward = !isHome && (activeWebView?.canGoForward() == true)
+            canReload = !isHome && activeWebView != null
+            activeTabId = activeTab?.id
+            activeTabGroupId = activeTab?.groupId
+            isActiveTabIncognito = activeTab?.isIncognito ?: false
+            onForwardClicked = {
+                if (activeWebView?.canGoForward() == true) {
+                    activeWebView.goForward()
+                }
+            }
+            onReloadClicked = {
+                activeWebView?.reload()
+            }
+            onOpenTabsClicked = {
+                binding.btnTabSwitcher.performClick()
+            }
+            onSiteShieldClicked = {
+                showSiteShieldDialog()
+            }
             onCloseTabClicked = {
                 this@BrowserMenuCoordinator.activity.closeCurrentTab()
             }
-            canGoForward = !isHome && (activeWebView?.canGoForward() ?: false)
-            onForwardClicked = { activeWebView?.goForward() }
-            onReloadClicked = { if (!isHome) activeWebView?.reload() }
             onDesktopSiteToggled = { enabled ->
                 // Set desktop mode explicitly scoped to the active tab, with automatic mobile subdomain translation
                 activeWebView?.setDesktopMode(enabled)
@@ -122,12 +139,17 @@ class BrowserMenuCoordinator(
     }
 
     fun toggleBookmarkForCurrentPage(onResult: ((Boolean) -> Unit)? = null) {
+        val activeWebView = activity.tabManager.getActiveWebView()
         val activeTab = activity.tabManager.activeTab.value
-        val currentUrl = activeTab?.url ?: ""
-        if (currentUrl.isBlank() || currentUrl.startsWith("about:blank", ignoreCase = true)) {
+        val currentUrl = activeWebView?.url?.takeIf { it.isNotBlank() && !it.startsWith("about:blank", ignoreCase = true) }
+            ?: activeTab?.url?.takeIf { it.isNotBlank() && !it.startsWith("about:blank", ignoreCase = true) }
+            ?: ""
+        if (currentUrl.isBlank()) {
             return
         }
-        val currentTitle = activeTab?.title?.ifBlank { currentUrl } ?: currentUrl
+        val currentTitle = activeWebView?.title?.takeIf { it.isNotBlank() }
+            ?: activeTab?.title?.takeIf { it.isNotBlank() }
+            ?: currentUrl
         val db = AppDatabase.getInstance(activity)
         activity.lifecycleScope.launch(Dispatchers.IO) {
             val isBookmarked = db.bookmarkDao().isBookmarked(currentUrl)

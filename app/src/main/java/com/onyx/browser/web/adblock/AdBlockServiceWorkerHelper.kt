@@ -232,7 +232,7 @@ object AdBlockServiceWorkerHelper {
                                     "text/plain",
                                     "UTF-8",
                                     403,
-                                    "Blocked by Onyx Shields",
+                                    "Blocked by Manta Shields",
                                     headers,
                                     EmptyInputStream
                                 )

@@ -10,7 +10,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Tab
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -22,7 +29,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -30,14 +36,15 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
-import com.onyx.browser.R
 import com.onyx.browser.data.preferences.BrowserPreferences
 import com.onyx.browser.ui.common.BiometricAuthHelper
+import com.onyx.browser.ui.components.AppTopBar
 import com.onyx.browser.ui.components.CardContainer
+import com.onyx.browser.ui.components.ExpressiveSectionHeader
 import com.onyx.browser.ui.components.PreferenceItem
 import com.onyx.browser.ui.components.RadioPreference
 import com.onyx.browser.ui.components.SwitchPreference
-import com.onyx.browser.ui.components.AppTopBar
+import com.onyx.browser.ui.components.groupPositionFor
 import com.onyx.browser.ui.theme.OnyxTheme
 import com.onyx.browser.ui.widget.SearchWidgetManager
 import com.onyx.browser.ui.widget.SearchWidgetProvider
@@ -201,6 +208,7 @@ fun AccessibilitySettingsScreen(
         topBar = {
             AppTopBar(
                 title = "Accessibility & Gestures",
+                subtitle = "Widgets, tab lifecycle & gestures",
                 onBackClick = onBackClick
             )
         },
@@ -213,11 +221,14 @@ fun AccessibilitySettingsScreen(
                 .verticalScroll(scrollState)
                 .padding(bottom = 32.dp)
         ) {
-            CategoryHeader("Home & Widgets")
+            ExpressiveSectionHeader(
+                title = "Home & Widgets",
+                icon = Icons.Default.Widgets
+            )
             CardContainer {
                 PreferenceItem(
                     title = "Pin Search Widget",
-                    subtitle = "Add Onyx quick search bar to your Android home screen",
+                    subtitle = "Add Manta quick search bar to your Android home screen",
                     icon = Icons.Default.Widgets,
                     onClick = onPinWidgetClick
                 )
@@ -225,12 +236,16 @@ fun AccessibilitySettingsScreen(
                 SwitchPreference(
                     title = "Add to Home Screen in Menu",
                     subtitle = "Show shortcut option in browser menu for quick access",
+                    icon = Icons.Default.AddToHomeScreen,
                     checked = isAddToHomeScreen,
                     onCheckedChange = onAddToHomeScreenChange
                 )
             }
 
-            CategoryHeader("Tabs & Organization")
+            ExpressiveSectionHeader(
+                title = "Tabs & Organization",
+                icon = Icons.Default.Tab
+            )
             CardContainer {
                 PreferenceItem(
                     title = "Auto-Archive Inactive Tabs",
@@ -240,11 +255,15 @@ fun AccessibilitySettingsScreen(
                 )
             }
 
-            CategoryHeader("Browsing Controls & Gestures")
+            ExpressiveSectionHeader(
+                title = "Browsing Controls & Gestures",
+                icon = Icons.Default.TouchApp
+            )
             CardContainer {
                 SwitchPreference(
                     title = "Scroll to Top Button",
                     subtitle = "Quickly jump back to page top with floating indicator",
+                    icon = Icons.Default.KeyboardArrowUp,
                     checked = isScrollToTop,
                     onCheckedChange = onScrollToTopChange
                 )
@@ -252,16 +271,21 @@ fun AccessibilitySettingsScreen(
                 SwitchPreference(
                     title = "Pull to Refresh",
                     subtitle = "Swipe down from top of webpage to reload",
+                    icon = Icons.Default.Refresh,
                     checked = isPullToRefresh,
                     onCheckedChange = onPullToRefreshChange
                 )
             }
 
-            CategoryHeader("Privacy & Lock")
+            ExpressiveSectionHeader(
+                title = "Privacy & Lock",
+                icon = Icons.Default.Security
+            )
             CardContainer {
                 SwitchPreference(
                     title = "Biometric Incognito Protection",
                     subtitle = "Require fingerprint or screen lock to open private tabs",
+                    icon = Icons.Default.Fingerprint,
                     checked = isBiometric,
                     onCheckedChange = { onBiometricRowClick() }
                 )
@@ -290,12 +314,11 @@ private fun TabAutoArchivePickerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = MaterialTheme.colorScheme.background,
         tonalElevation = 0.dp
     ) {
         Column(
             modifier = Modifier
-                .padding(horizontal = 20.dp)
                 .padding(bottom = 32.dp)
         ) {
             Text(
@@ -303,33 +326,25 @@ private fun TabAutoArchivePickerSheet(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(bottom = 6.dp)
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
             )
             Text(
                 text = "Tabs not opened for this duration are automatically hibernated and moved to Archived Tabs so your tab grid stays clean.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 14.dp)
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp)
             )
 
-            options.forEach { (hours, label) ->
-                RadioPreference(
-                    title = label,
-                    selected = selectedHours == hours,
-                    onClick = { onSelect(hours) }
-                )
+            CardContainer {
+                options.forEachIndexed { index, (hours, label) ->
+                    RadioPreference(
+                        title = label,
+                        selected = selectedHours == hours,
+                        position = groupPositionFor(index, options.size),
+                        onClick = { onSelect(hours) }
+                    )
+                }
             }
         }
     }
-}
-
-@Composable
-private fun CategoryHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 24.dp, top = 16.dp, bottom = 6.dp)
-    )
 }

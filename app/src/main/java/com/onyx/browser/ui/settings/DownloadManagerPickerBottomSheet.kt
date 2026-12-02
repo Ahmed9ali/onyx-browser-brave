@@ -48,7 +48,7 @@ class DownloadManagerPickerBottomSheet @JvmOverloads constructor(
     private fun DownloadManagerPickerContent() {
         val options = listOf(
             Triple(0, "Always ask", "Prompt to select internal or external downloader"),
-            Triple(1, "Internal downloader", "Use Onyx built-in multi-threaded downloader"),
+            Triple(1, "Internal downloader", "Use Manta built-in multi-threaded downloader"),
             Triple(2, "External downloader", "Use external apps (1DM, ADM, etc.) when available")
         )
 

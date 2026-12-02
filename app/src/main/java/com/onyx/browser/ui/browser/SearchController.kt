@@ -149,7 +149,7 @@ class SearchController(
     }
 
     private fun syncSearchOverlayLayoutOrder() {
-        val isBottom = preferences.isAddressBarAtBottom
+        val isBottom = preferences.isAddressBarAtBottom && binding.homeLayout.root.visibility != View.VISIBLE
         val density = activity.resources.displayMetrics.density
         if (isBottom) {
             if (binding.searchOverlay.indexOfChild(binding.cardCurrentPage) == 0) {
@@ -207,12 +207,15 @@ class SearchController(
         }
         (activity as? com.onyx.browser.MainActivity)?.showToolbar(animated = false)
 
-        // 1. Transform top toolbar into search mode
+        // 1. Transform top toolbar into search mode & hide home bottom bar
+        binding.flNavAction.visibility = View.VISIBLE
         binding.btnHome.visibility = View.GONE
         binding.btnSearchBack.visibility = View.VISIBLE
+        binding.llTopActions.visibility = View.GONE
         binding.btnTabSwitcher.visibility = View.GONE
         binding.btnMenu.visibility = View.GONE
         binding.ivSslLock.visibility = View.GONE
+        binding.homeBottomBar.visibility = View.GONE
 
         // 2. Open Search Overlay Page & strictly hide bottom Tab Group bar in search mode
         binding.searchOverlay.visibility = View.VISIBLE
@@ -228,6 +231,7 @@ class SearchController(
         binding.btnClearUrl.visibility = View.GONE
         binding.btnQrScanner.visibility = View.VISIBLE
         binding.btnVoiceSearch.visibility = View.VISIBLE
+        binding.btnAutomation.visibility = View.GONE
 
         // 4. Focus search bar & show keyboard
         val isIncognito = getActiveTab()?.isIncognito == true
@@ -252,11 +256,14 @@ class SearchController(
 
         suggestionJob?.cancel()
 
-        // 1. Restore top toolbar
+        // 1. Restore top search bar (without Home, Tabs, 3-Dots) and show bottom navigation bar
         binding.btnSearchBack.visibility = View.GONE
-        binding.btnHome.visibility = View.VISIBLE
-        binding.btnTabSwitcher.visibility = View.VISIBLE
-        binding.btnMenu.visibility = View.VISIBLE
+        binding.flNavAction.visibility = View.GONE
+        binding.btnHome.visibility = View.GONE
+        binding.llTopActions.visibility = View.GONE
+        binding.btnTabSwitcher.visibility = View.GONE
+        binding.btnMenu.visibility = View.GONE
+        binding.homeBottomBar.visibility = View.VISIBLE
         binding.btnClearUrl.visibility = View.GONE
         binding.btnQrScanner.visibility = View.GONE
         // Mic is only shown inside the search bar while in search mode

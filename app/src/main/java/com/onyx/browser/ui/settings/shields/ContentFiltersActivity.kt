@@ -431,9 +431,18 @@ fun ContentFiltersScreen(
                 }
             }
 
-            items(filterLists, key = { it.entry.id }) { item ->
+            item {
+                com.onyx.browser.ui.components.ExpressiveSectionHeader(
+                    title = "Filter Subscriptions (${filterLists.size})"
+                )
+            }
+
+            items(filterLists.size, key = { index -> filterLists[index].entry.id }) { index ->
+                val item = filterLists[index]
+                val position = com.onyx.browser.ui.components.groupPositionFor(index, filterLists.size)
                 FilterListCardItem(
                     item = item,
+                    position = position,
                     onToggle = { enabled -> onToggleFilter(item, enabled) },
                     onDelete = if (item.entry.isCustom) { { onDeleteFilter(item) } } else null
                 )
@@ -445,17 +454,49 @@ fun ContentFiltersScreen(
 @Composable
 private fun FilterListCardItem(
     item: FilterListUiItem,
+    position: com.onyx.browser.ui.components.GroupPosition,
     onToggle: (Boolean) -> Unit,
     onDelete: (() -> Unit)? = null
 ) {
     val entry = item.entry
-    CardContainer {
+    com.onyx.browser.ui.components.ExpressiveGroupSurface(
+        position = position,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 1.dp)
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .clickable { onToggle(!item.isEnabled) }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        if (item.isEnabled) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = entry.title.trim().firstOrNull()?.uppercase() ?: "F",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (item.isEnabled) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+
+            Spacer(modifier = Modifier.width(14.dp))
+
             Column(
                 modifier = Modifier.weight(1f)
             ) {
@@ -492,12 +533,7 @@ private fun FilterListCardItem(
             Switch(
                 checked = item.isEnabled,
                 onCheckedChange = onToggle,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                    checkedTrackColor = MaterialTheme.colorScheme.primary,
-                    uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant
-                )
+                colors = com.onyx.browser.ui.components.appSwitchColors()
             )
         }
     }

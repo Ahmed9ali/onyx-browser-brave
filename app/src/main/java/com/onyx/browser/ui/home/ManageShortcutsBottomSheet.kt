@@ -360,62 +360,64 @@ class ManageShortcutsBottomSheet : BottomSheetDialogFragment() {
                     CategoryHeader(stringResource(R.string.add_custom))
 
                     CardContainer(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            OutlinedTextField(
-                                value = newTitle,
-                                onValueChange = { newTitle = it },
-                                label = { Text(stringResource(R.string.shortcut_title)) },
-                                placeholder = { Text(stringResource(R.string.shortcut_title_hint)) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                keyboardOptions = KeyboardOptions(
-                                    capitalization = KeyboardCapitalization.Words,
-                                    imeAction = ImeAction.Next
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                        com.onyx.browser.ui.components.ExpressiveGroupSurface {
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                OutlinedTextField(
+                                    value = newTitle,
+                                    onValueChange = { newTitle = it },
+                                    label = { Text(stringResource(R.string.shortcut_title)) },
+                                    placeholder = { Text(stringResource(R.string.shortcut_title_hint)) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    keyboardOptions = KeyboardOptions(
+                                        capitalization = KeyboardCapitalization.Words,
+                                        imeAction = ImeAction.Next
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
 
-                            Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
 
-                            OutlinedTextField(
-                                value = newUrl,
-                                onValueChange = {
-                                    newUrl = it
-                                    urlError = null
-                                },
-                                label = { Text(stringResource(R.string.shortcut_url)) },
-                                placeholder = { Text(stringResource(R.string.shortcut_url_hint)) },
-                                isError = urlError != null,
-                                supportingText = urlError?.let { { Text(it) } },
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Uri,
-                                    imeAction = ImeAction.Done
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onDone = { onAddAction() }
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                                OutlinedTextField(
+                                    value = newUrl,
+                                    onValueChange = {
+                                        newUrl = it
+                                        urlError = null
+                                    },
+                                    label = { Text(stringResource(R.string.shortcut_url)) },
+                                    placeholder = { Text(stringResource(R.string.shortcut_url_hint)) },
+                                    isError = urlError != null,
+                                    supportingText = urlError?.let { { Text(it) } },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Uri,
+                                        imeAction = ImeAction.Done
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onDone = { onAddAction() }
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
 
-                            Spacer(modifier = Modifier.height(10.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
 
-                            Button(
-                                onClick = onAddAction,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(painter = painterResource(R.drawable.ic_add), contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.add_shortcut), fontWeight = FontWeight.SemiBold)
+                                Button(
+                                    onClick = onAddAction,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(painter = painterResource(R.drawable.ic_add), contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(stringResource(R.string.add_shortcut), fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }

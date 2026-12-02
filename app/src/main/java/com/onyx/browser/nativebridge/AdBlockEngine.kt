@@ -18,19 +18,29 @@ object AdBlockEngine {
     private const val DEFAULT_ASSET_RULES = "easylist_rules.txt"
     private const val BRAVE_RESOURCES_ASSET = "brave-resources.json"
 
+    private const val FALLBACK_MAGIC_HEADER = "ONYX_KT_FALLBACK_V1\n"
+
     private var isNativeLoaded = false
     private var appContext: Context? = null
+
+    @Volatile
+    private var fallbackBlockedDomains: Set<String> = emptySet()
+
+    @Volatile
+    private var fallbackGenericCss: String = ""
 
     init {
         try {
             System.loadLibrary("adblock_bridge")
             isNativeLoaded = true
             Log.i(TAG, "Successfully loaded native library libadblock_bridge.so")
-        } catch (t: Throwable) {
-            Log.e(TAG, "Native library libadblock_bridge.so not found or could not be loaded", t)
+        } catch (_: Throwable) {
+            Log.i(TAG, "Native library libadblock_bridge.so not present; using Kotlin filter fallback")
             isNativeLoaded = false
         }
     }
+
+    fun isNativeAvailable(): Boolean = isNativeLoaded
 
     const val RESOURCE_TYPE_OTHER = 0
     const val RESOURCE_TYPE_SCRIPT = 1
@@ -83,22 +93,157 @@ object AdBlockEngine {
         genericHideCache.evictAll()
     }
 
-    external fun initEngine(data: ByteArray): Boolean
-    external fun initFromRules(rules: String): ByteArray?
-    external fun loadResources(resourcesJson: String): Boolean
-    external fun checkUrl(url: String, sourceUrl: String, resourceType: String): Boolean
-    external fun checkRequestNative(url: String, sourceUrl: String, resourceType: Int, method: String): String?
-    external fun getCspDirectivesNative(url: String, sourceUrl: String, resourceType: Int, method: String): String?
-    external fun getCosmeticResources(url: String): String?
-    external fun getHiddenClassIdSelectors(classesJson: String, idsJson: String, exceptionsJson: String): String?
-    external fun serializeEngine(): ByteArray?
-    external fun isEngineInitialized(): Boolean
+    private external fun initEngine(data: ByteArray): Boolean
+    private external fun initFromRules(rules: String): ByteArray?
+    private external fun loadResources(resourcesJson: String): Boolean
+    private external fun checkUrl(url: String, sourceUrl: String, resourceType: String): Boolean
+    private external fun checkRequestNative(url: String, sourceUrl: String, resourceType: Int, method: String): String?
+    private external fun getCspDirectivesNative(url: String, sourceUrl: String, resourceType: Int, method: String): String?
+    private external fun getCosmeticResources(url: String): String?
+    private external fun getHiddenClassIdSelectors(classesJson: String, idsJson: String, exceptionsJson: String): String?
+    private external fun serializeEngine(): ByteArray?
+    private external fun isEngineInitialized(): Boolean
+
+    fun initCompiledEngine(data: ByteArray): Boolean {
+        if (data.isEmpty()) return false
+        val headerBytes = FALLBACK_MAGIC_HEADER.toByteArray(Charsets.UTF_8)
+        val isFallbackCache = data.size >= headerBytes.size &&
+            data.copyOfRange(0, headerBytes.size).contentEquals(headerBytes)
+
+        if (!isNativeLoaded) {
+            return if (isFallbackCache) {
+                parseFallbackCacheBytes(data, headerBytes.size)
+            } else {
+                false
+            }
+        }
+
+        if (isFallbackCache) {
+            return false
+        }
+        return try {
+            initEngine(data)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to initialize native engine from binary cache: ${t.message}")
+            false
+        }
+    }
+
+    fun compileRules(rules: String): ByteArray? {
+        if (rules.isBlank()) return null
+        if (!isNativeLoaded) {
+            return compileFallbackRules(rules)
+        }
+        return try {
+            initFromRules(rules)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to compile rules with native engine; falling back to Kotlin engine: ${t.message}")
+            compileFallbackRules(rules)
+        }
+    }
+
+    private fun compileFallbackRules(rules: String): ByteArray {
+        val domains = HashSet<String>(4096)
+        val cosmeticSelectors = ArrayList<String>(256)
+
+        for (rawLine in rules.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith('!') || line.startsWith('[') || line.startsWith("@@")) {
+                continue
+            }
+            if (line.startsWith("##")) {
+                val selector = line.substring(2).trim()
+                if (selector.isNotEmpty() &&
+                    !selector.contains(":has(") &&
+                    !selector.contains(":has-text(") &&
+                    !selector.contains(":style(") &&
+                    !selector.startsWith("+js(") &&
+                    cosmeticSelectors.size < 400
+                ) {
+                    cosmeticSelectors.add(selector)
+                }
+                continue
+            }
+            if (line.startsWith("||")) {
+                val body = line.substring(2)
+                val endIdx = body.indexOfFirst { it == '^' || it == '/' || it == '$' || it == '*' }
+                val domain = (if (endIdx >= 0) body.substring(0, endIdx) else body).lowercase().trim()
+                if (domain.isNotEmpty() &&
+                    domain.contains('.') &&
+                    !domain.contains('*') &&
+                    (endIdx < 0 || body[endIdx] == '^' || (body[endIdx] == '$' && !body.contains("domain=")))
+                ) {
+                    domains.add(domain)
+                }
+            }
+        }
+
+        fallbackBlockedDomains = domains
+        fallbackGenericCss = if (cosmeticSelectors.isNotEmpty()) {
+            "${cosmeticSelectors.joinToString(", ")} { display: none !important; }"
+        } else {
+            ""
+        }
+
+        val payload = buildString {
+            append(FALLBACK_MAGIC_HEADER)
+            append(domains.joinToString("\n"))
+        }
+        return payload.toByteArray(Charsets.UTF_8)
+    }
+
+    private fun parseFallbackCacheBytes(data: ByteArray, offset: Int): Boolean {
+        return try {
+            val content = String(data, offset, data.size - offset, Charsets.UTF_8)
+            val domains = HashSet<String>()
+            for (line in content.lineSequence()) {
+                val d = line.trim()
+                if (d.isNotEmpty()) domains.add(d)
+            }
+            fallbackBlockedDomains = domains
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun isBlockedByFallback(url: String, sourceUrl: String, resourceType: Int): Boolean {
+        if (resourceType == RESOURCE_TYPE_MAIN_FRAME) return false
+        val domains = fallbackBlockedDomains
+        if (domains.isEmpty()) return false
+        val host = extractHost(url) ?: return false
+        val sourceHost = extractHost(sourceUrl)
+        if (sourceHost != null && (host == sourceHost || host.endsWith(".$sourceHost") || sourceHost.endsWith(".$host"))) {
+            return false
+        }
+        var current = host
+        while (true) {
+            if (domains.contains(current)) return true
+            val dot = current.indexOf('.')
+            if (dot < 0) break
+            current = current.substring(dot + 1)
+            if (!current.contains('.')) break
+        }
+        return false
+    }
+
+    private fun extractHost(url: String): String? {
+        if (url.isBlank()) return null
+        val schemeEnd = url.indexOf("://")
+        val start = if (schemeEnd >= 0) schemeEnd + 3 else 0
+        if (start >= url.length) return null
+        var end = url.length
+        for (i in start until url.length) {
+            val c = url[i]
+            if (c == '/' || c == '?' || c == '#' || c == ':') {
+                end = i
+                break
+            }
+        }
+        return if (end > start) url.substring(start, end).lowercase() else null
+    }
 
     suspend fun initialize(context: Context) = withContext(Dispatchers.IO) {
-        if (!isNativeLoaded) {
-            Log.w(TAG, "Skipping initialization: native library not loaded")
-            return@withContext
-        }
         appContext = context.applicationContext
 
         try {
@@ -113,13 +258,13 @@ object AdBlockEngine {
             val cacheFile = File(context.filesDir, BINARY_CACHE_FILE)
             if (isCacheValid && cacheFile.exists() && cacheFile.length() > 0) {
                 val bytes = cacheFile.readBytes()
-                val success = initEngine(bytes)
+                val success = initCompiledEngine(bytes)
                 if (success) {
                     Log.i(TAG, "AdBlockEngine initialized from serialized binary cache (${bytes.size} bytes)")
                     clearDecisionCache()
                     return@withContext
                 } else {
-                    Log.w(TAG, "Binary cache format version mismatch (adblock-rust DAT_VERSION updated). Invalidating cache for full recompile.")
+                    Log.w(TAG, "Binary cache format version mismatch. Invalidating cache for full recompile.")
                     cacheFile.delete()
                     prefs.compiledFilterSignature = ""
                 }
@@ -132,7 +277,7 @@ object AdBlockEngine {
             Log.i(TAG, "Initializing AdBlockEngine from bundled rules asset...")
             val assetStream: InputStream = context.assets.open(DEFAULT_ASSET_RULES)
             val rulesText = assetStream.bufferedReader().use { it.readText() }
-            val compiledBytes = initFromRules(rulesText)
+            val compiledBytes = compileRules(rulesText)
             if (compiledBytes != null && compiledBytes.isNotEmpty()) {
                 val tempFile = File(context.filesDir, "$BINARY_CACHE_FILE.tmp")
                 try {
@@ -172,6 +317,7 @@ object AdBlockEngine {
      * Without this, injected_script will always be empty and scriptlet-based ad blocking won't work.
      */
     fun loadBraveResources(context: Context) {
+        if (!isNativeLoaded) return
         try {
             val json = context.assets.open(BRAVE_RESOURCES_ASSET).bufferedReader().use { it.readText() }
             val success = loadResources(json)
@@ -180,14 +326,12 @@ object AdBlockEngine {
             } else {
                 Log.w(TAG, "Failed to load scriptlet resources from brave-resources.json")
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error loading brave-resources.json", e)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error loading brave-resources.json: ${t.message}")
         }
     }
 
     suspend fun updateRulesFromNetwork(context: Context, rulesUrl: String): Boolean = withContext(Dispatchers.IO) {
-        if (!isNativeLoaded) return@withContext false
-
         return@withContext try {
             val url = URL(rulesUrl)
             val connection = url.openConnection() as HttpURLConnection
@@ -198,7 +342,7 @@ object AdBlockEngine {
 
             if (connection.responseCode == HttpURLConnection.HTTP_OK) {
                 val rulesText = connection.inputStream.bufferedReader().use { it.readText() }
-                val compiledBytes = initFromRules(rulesText)
+                val compiledBytes = compileRules(rulesText)
                 if (compiledBytes != null && compiledBytes.isNotEmpty()) {
                     val cacheFile = File(context.filesDir, BINARY_CACHE_FILE)
                     val tempFile = File(context.filesDir, "$BINARY_CACHE_FILE.tmp")
@@ -235,10 +379,17 @@ object AdBlockEngine {
     }
 
     fun checkRequest(url: String, sourceUrl: String, resourceType: Int, method: String = "GET"): RequestResult {
-        if (!isNativeLoaded || url.isBlank()) return RequestResult(shouldBlock = false)
+        if (url.isBlank()) return RequestResult(shouldBlock = false)
         val effectiveMethod = if (method.isBlank()) "GET" else method.uppercase()
         val cacheKey = "$effectiveMethod|$resourceType|$url|$sourceUrl"
         requestDecisionCache.get(cacheKey)?.let { return it }
+
+        if (!isNativeLoaded) {
+            val blocked = isBlockedByFallback(url, sourceUrl, resourceType)
+            val fallbackRes = RequestResult(shouldBlock = blocked)
+            requestDecisionCache.put(cacheKey, fallbackRes)
+            return fallbackRes
+        }
 
         return try {
             val result = checkRequestNative(url, sourceUrl, resourceType, effectiveMethod)
@@ -264,9 +415,14 @@ object AdBlockEngine {
     }
 
     fun checkUrlCached(url: String, sourceUrl: String, resourceType: String): Boolean {
-        if (!isNativeLoaded || url.isBlank()) return false
+        if (url.isBlank()) return false
         val cacheKey = "$resourceType|$url|$sourceUrl"
         checkUrlCache.get(cacheKey)?.let { return it }
+        if (!isNativeLoaded) {
+            val res = isBlockedByFallback(url, sourceUrl, RESOURCE_TYPE_OTHER)
+            checkUrlCache.put(cacheKey, res)
+            return res
+        }
         val res = try {
             checkUrl(url, sourceUrl, resourceType)
         } catch (t: Throwable) {
@@ -315,7 +471,6 @@ object AdBlockEngine {
     }
 
     fun shouldBlock(url: String, sourceUrl: String, resourceType: String, method: String = "GET"): Boolean {
-        if (!isNativeLoaded) return false
         val typeInt = when (resourceType.lowercase()) {
             "script" -> RESOURCE_TYPE_SCRIPT
             "image" -> RESOURCE_TYPE_IMAGE
@@ -339,7 +494,20 @@ object AdBlockEngine {
      * scriptlets, generichide, exceptions, and procedural actions) in a single JNI call.
      */
     fun getCosmeticPayload(url: String): CosmeticPayload {
-        if (!isNativeLoaded || url.isBlank()) return CosmeticPayload.EMPTY
+        if (url.isBlank()) return CosmeticPayload.EMPTY
+        if (!isNativeLoaded) {
+            return if (fallbackGenericCss.isNotEmpty()) {
+                CosmeticPayload(
+                    rawCss = fallbackGenericCss,
+                    scriptletJs = "",
+                    generichide = false,
+                    exceptionsJson = "[]",
+                    proceduralRules = emptyList()
+                )
+            } else {
+                CosmeticPayload.EMPTY
+            }
+        }
         cosmeticPayloadCache.get(url)?.let { return it }
 
         return try {
@@ -395,7 +563,7 @@ object AdBlockEngine {
      * Returns empty string if none.
      */
     fun getCosmeticCss(url: String): String {
-        if (!isNativeLoaded || url.isBlank()) return ""
+        if (url.isBlank()) return ""
         val css = getCosmeticPayload(url).rawCss
         if (css.isBlank()) return ""
         return sanitizeCosmeticCss(url, css)

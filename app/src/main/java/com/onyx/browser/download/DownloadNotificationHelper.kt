@@ -35,7 +35,7 @@ object DownloadNotificationHelper {
             // Running downloads: LOW importance (silent, no repetitive pinging)
             val runningChannel = NotificationChannel(
                 CHANNEL_DOWNLOADS_RUNNING,
-                "Onyx Active Downloads",
+                "Manta Active Downloads",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = "Shows real-time progress for active downloads"
@@ -48,7 +48,7 @@ object DownloadNotificationHelper {
             // Completed downloads: DEFAULT importance
             val completedChannel = NotificationChannel(
                 CHANNEL_DOWNLOADS_COMPLETED,
-                "Onyx Completed Downloads",
+                "Manta Completed Downloads",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Notifies when downloads finish or fail"

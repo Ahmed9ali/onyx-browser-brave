@@ -904,7 +904,7 @@ object FilterListManager {
             sb.setLength(0) // Release builder buffer memory early
             if (mergedRules.isBlank()) return 0
 
-            val compiledBytes = AdBlockEngine.initFromRules(mergedRules)
+            val compiledBytes = AdBlockEngine.compileRules(mergedRules)
             if (compiledBytes != null && compiledBytes.isNotEmpty()) {
                 val cacheFile = File(context.filesDir, BINARY_CACHE_FILE)
                 val tempFile = File(context.filesDir, "$BINARY_CACHE_FILE.tmp")
@@ -923,8 +923,8 @@ object FilterListManager {
                     return 0
                 }
                 prefs.compiledFilterSignature = getCurrentFilterSignature(prefs)
-                // Immediately apply new rules to the active in-memory Rust engine!
-                AdBlockEngine.initEngine(compiledBytes)
+                // Immediately apply new rules to the active in-memory engine!
+                AdBlockEngine.initCompiledEngine(compiledBytes)
                 AdBlockEngine.loadBraveResources(context)
                 AdBlockEngine.clearDecisionCache()
                 Log.i(TAG, "Successfully compiled filter database with ${compiledBytes.size} bytes cache, reinitialized engine and loaded scriptlet resources")
@@ -935,8 +935,8 @@ object FilterListManager {
                 }
                 return ruleCount
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error in compileFilters", e)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error in compileFilters: ${t.message}")
         }
         return 0
     }

@@ -95,7 +95,7 @@ object AppUpdateManager {
         val info = UpdateInfo(
             tagName = tag,
             versionName = tag.removePrefix("v"),
-            releaseTitle = prefs.updates.cachedUpdateTitle.ifBlank { "Onyx Browser $tag" },
+            releaseTitle = prefs.updates.cachedUpdateTitle.ifBlank { "Manta Browser $tag" },
             releaseNotes = prefs.updates.cachedUpdateNotes,
             matchingAsset = matchingAsset,
             allAssets = listOf(matchingAsset),
@@ -267,8 +267,8 @@ object AppUpdateManager {
         if (tagName.isBlank() || isPrereleaseTag(tagName)) return reachable to null
         return true to resultForTag(
             currentVersion, tagName, false,
-            "Onyx Browser $tagName",
-            "A new version of Onyx Browser ($tagName) is available on GitHub.",
+            "Manta Browser $tagName",
+            "A new version of Manta Browser ($tagName) is available on GitHub.",
             null
         )
     }
@@ -318,7 +318,7 @@ object AppUpdateManager {
         }
         return true to resultForTag(
             currentVersion, tagName, prerelease,
-            release.optString("name", "Onyx Browser $tagName"),
+            release.optString("name", "Manta Browser $tagName"),
             release.optString("body", ""),
             assets
         )
@@ -342,8 +342,8 @@ object AppUpdateManager {
         val matched = tag ?: return true to null
         return true to resultForTag(
             currentVersion, matched, prerelease,
-            "Onyx Browser $matched" + if (prerelease) " (Pre-release)" else "",
-            "A new ${if (prerelease) "pre-release" else "version"} of Onyx Browser ($matched) is available on GitHub.",
+            "Manta Browser $matched" + if (prerelease) " (Pre-release)" else "",
+            "A new ${if (prerelease) "pre-release" else "version"} of Manta Browser ($matched) is available on GitHub.",
             null
         )
     }

@@ -153,7 +153,7 @@ open class BrowserWebChromeClient(
             val formatted = "[WebConsole] $text ($src:$line)"
             val levelName = when (level) {
                 android.webkit.ConsoleMessage.MessageLevel.ERROR -> {
-                    android.util.Log.e("OnyxDevTools", formatted)
+                    android.util.Log.w("OnyxDevTools", formatted)
                     "error"
                 }
                 android.webkit.ConsoleMessage.MessageLevel.WARNING -> {

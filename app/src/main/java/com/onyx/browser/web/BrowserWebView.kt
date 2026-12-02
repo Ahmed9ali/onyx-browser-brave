@@ -41,8 +41,12 @@ import kotlinx.coroutines.cancel
 class BrowserWebView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
-    defStyleAttr: Int = 0
+    defStyleAttr: Int = 0,
+    initialIncognito: Boolean = false
 ) : WebView(context, attrs, defStyleAttr) {
+
+    @Volatile var isDestroyed: Boolean = false
+        private set
 
     private val webViewScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -61,6 +65,51 @@ class BrowserWebView @JvmOverloads constructor(
         set(value) { _pageBlockedCount.set(value) }
 
     fun incrementPageBlockedCount(): Int = _pageBlockedCount.incrementAndGet()
+
+    // ---- Automation (recorder / executor bridge) ----
+    private fun createAutomationBridge(): com.onyx.browser.automation.AutomationBridge {
+        val engine = com.onyx.browser.automation.AutomationEngine
+        return com.onyx.browser.automation.AutomationBridge(
+            tabId = tabId.ifBlank { null },
+            onFieldsDetectedCallback = { json, id -> engine.onFieldsDetected(json, id) },
+            onPageScannedCallback = { _, _ -> },
+            onFillCompletedCallback = { _, _ -> },
+            onStepSettledCallback = { _, _ -> },
+            onElementRecordedCallback = { json, id -> engine.onRecorderElementCaptured(json, id) },
+        )
+    }
+
+    /** (Re)registers the automation JS bridges. Safe to call repeatedly; uses the current [tabId]. */
+    fun registerAutomationBridges() {
+        if (isDestroyed) return
+        try {
+            addJavascriptInterface(createAutomationBridge(), "AutomationBridge")
+            addJavascriptInterface(
+                com.onyx.browser.automation.AutomationEngine.getAsyncBridge(),
+                "AutomationAsync"
+            )
+        } catch (_: Throwable) {}
+    }
+
+    private fun loadAutomationRecorderAsset(): String? = try {
+        context.assets.open("automation/automation_recorder.js").bufferedReader().use { it.readText() }
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Called from the WebViewClient after a page finishes loading. */
+    fun onAutomationPageFinished() {
+        if (isDestroyed) return
+        try {
+            val engine = com.onyx.browser.automation.AutomationEngine
+            engine.init(context.applicationContext)
+            engine.attachWebView(this, tabId.ifBlank { null })
+            engine.injectScanner()
+            if (engine.hudMode == com.onyx.browser.automation.HudMode.Recording) {
+                loadAutomationRecorderAsset()?.let { evaluateJavascript(it, null) }
+            }
+        } catch (_: Throwable) {}
+    }
 
     fun isWithinOAuthGracePeriod(): Boolean {
         val elapsed = System.currentTimeMillis() - lastOAuthInteractionTimestamp
@@ -289,6 +338,15 @@ class BrowserWebView @JvmOverloads constructor(
     // Desktop domains are now persisted globally in BrowserPreferences
 
     init {
+        isIncognito = initialIncognito
+        if (initialIncognito && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            try {
+                ProfileStore.getInstance().getOrCreateProfile(INCOGNITO_PROFILE_NAME)
+                WebViewCompat.setProfile(this, INCOGNITO_PROFILE_NAME)
+            } catch (e: Throwable) {
+                android.util.Log.e("BrowserWebView", "Failed to bind incognito profile at init", e)
+            }
+        }
         configureSettings()
     }
 
@@ -310,15 +368,15 @@ class BrowserWebView @JvmOverloads constructor(
             useWideViewPort = true
             loadWithOverviewMode = true
             
-            // Advance Rendering tweaks
+            // Keep offscreenPreRaster disabled to avoid excessive GPU/tile memory in the shared renderer process
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-                offscreenPreRaster = true
+                offscreenPreRaster = false
             }
 
-            // Multi-process Renderer Priority Policy (waived when hidden/backgrounded)
+            // Multi-process Renderer Priority Policy (keep bound while app is alive to prevent renderer termination)
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                 try {
-                    setRendererPriorityPolicy(RENDERER_PRIORITY_BOUND, true)
+                    setRendererPriorityPolicy(RENDERER_PRIORITY_IMPORTANT, false)
                 } catch (_: Throwable) {}
             }
 
@@ -473,6 +531,9 @@ class BrowserWebView @JvmOverloads constructor(
             } catch (_: Exception) {}
         }
 
+        // Automation bridges
+        registerAutomationBridges()
+
         // Custom Userscript Bridge (Tampermonkey/Violentmonkey GM_* APIs)
         try {
             addJavascriptInterface(userScriptBridge, com.onyx.browser.userscript.UserScriptBridge.JS_INTERFACE_NAME)
@@ -562,14 +623,17 @@ class BrowserWebView @JvmOverloads constructor(
     }
 
     fun setIncognitoMode(incognito: Boolean) {
+        val changed = this.isIncognito != incognito
         this.isIncognito = incognito
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+        if (changed && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             try {
-                if (incognito) {
-                    ProfileStore.getInstance().getOrCreateProfile(INCOGNITO_PROFILE_NAME)
-                    WebViewCompat.setProfile(this, INCOGNITO_PROFILE_NAME)
-                } else {
-                    WebViewCompat.setProfile(this, Profile.DEFAULT_PROFILE_NAME)
+                val targetProfile = if (incognito) INCOGNITO_PROFILE_NAME else Profile.DEFAULT_PROFILE_NAME
+                val currentProfileName = try { WebViewCompat.getProfile(this).name } catch (_: Throwable) { null }
+                if (currentProfileName != targetProfile) {
+                    if (incognito) {
+                        ProfileStore.getInstance().getOrCreateProfile(INCOGNITO_PROFILE_NAME)
+                    }
+                    WebViewCompat.setProfile(this, targetProfile)
                 }
             } catch (e: Throwable) {
                 android.util.Log.e("BrowserWebView", "Failed to set profile (incognito=$incognito)", e)
@@ -1014,23 +1078,29 @@ class BrowserWebView @JvmOverloads constructor(
         } catch (_: Throwable) {}
     }
 
-    fun destroySafely() {
+    fun destroySafely(isRendererDead: Boolean = false) {
+        if (isDestroyed) return
+        isDestroyed = true
         try {
             if (com.onyx.browser.media.MediaPlaybackBridge.currentPlayingTabId == tabId ||
                 com.onyx.browser.media.MediaPlaybackBridge.currentPlayingWebView?.get() == this) {
                 com.onyx.browser.media.MediaPlaybackBridge.resetMediaPlayback(context)
             }
-            evaluateJavascript("try { var v = document.querySelectorAll('video, audio'); for(var i=0; i<v.length; i++) { v[i].pause(); v[i].src = ''; } } catch(e){}", null)
-            evaluateJavascript("try { " + com.onyx.browser.web.translate.PageTranslateManager.cleanupScript + " } catch(e){}", null)
+            if (!isRendererDead) {
+                evaluateJavascript("try { var v = document.querySelectorAll('video, audio'); for(var i=0; i<v.length; i++) { v[i].pause(); v[i].src = ''; } } catch(e){}", null)
+                evaluateJavascript("try { " + com.onyx.browser.web.translate.PageTranslateManager.cleanupScript + " } catch(e){}", null)
+                stopLoading()
+                clearHistory()
+            }
             clearUserScriptState()
             userScriptBridge.destroy()
             touchBridge.onDevToolsVisibilityChanged = null
-            stopLoading()
-            clearHistory()
+            webViewClient = android.webkit.WebViewClient()
+            webChromeClient = null
             (parent as? ViewGroup)?.removeView(this)
             removeAllViews()
             destroy()
-        } catch (_: Exception) {}
+        } catch (_: Throwable) {}
         webViewScope.cancel()
     }
 

@@ -70,11 +70,12 @@
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent">
 
-            <!-- 1. Home / Back Action Container -->
+            <!-- 1. Home / Back Action Container (Hidden on Home screen; shown in search mode or on webpages) -->
             <FrameLayout
                 android:id="@+id/flNavAction"
                 android:layout_width="34dp"
-                android:layout_height="34dp">
+                android:layout_height="34dp"
+                android:visibility="gone">
 
                 <androidx.appcompat.widget.AppCompatImageButton
                     android:id="@+id/btnHome"
@@ -83,6 +84,7 @@
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/home"
                     android:padding="6dp"
+                    android:visibility="gone"
                     app:srcCompat="@drawable/ic_home"
                     app:tint="?attr/colorControlNormal" />
 
@@ -201,27 +203,28 @@
                     android:visibility="gone"
                     app:srcCompat="@drawable/ic_mic"
                     app:tint="?attr/colorControlNormal" />
-            </LinearLayout>
 
-            <!-- Brave-style Shields button (web pages): opens per-site shields -->
-            <androidx.appcompat.widget.AppCompatImageView
-                android:id="@+id/btnShield"
-                android:layout_width="34dp"
-                android:layout_height="34dp"
-                android:layout_marginEnd="4dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Site shields"
-                android:padding="5dp"
-                android:visibility="gone"
-                app:srcCompat="@drawable/ic_shield"
-                app:tint="?attr/colorPrimary" />
+                <!-- Automation (robot) button: opens the automation HUD on the current page -->
+                <androidx.appcompat.widget.AppCompatImageView
+                    android:id="@+id/btnAutomation"
+                    android:layout_width="30dp"
+                    android:layout_height="30dp"
+                    android:layout_marginStart="8dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/menu_automation"
+                    android:padding="4dp"
+                    android:visibility="gone"
+                    app:srcCompat="@drawable/ic_automation_24"
+                    app:tint="?attr/colorControlNormal" />
+            </LinearLayout>
 
             <LinearLayout
                 android:id="@+id/llTopActions"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:orientation="horizontal"
+                android:visibility="gone">
 
             <!-- 4. Tab Switcher Badge Button -->
             <FrameLayout
@@ -576,104 +579,143 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content" />
 
-            <!-- Brave-style bottom toolbar (home + web pages): Home, Bookmarks, Search, Tabs, Menu -->
+            <!-- Home Page Bottom Navigation Bar: Home, Bookmark, Search, Tabs, 3 Dots -->
             <LinearLayout
                 android:id="@+id/homeBottomBar"
                 android:layout_width="match_parent"
-                android:layout_height="56dp"
+                android:layout_height="wrap_content"
                 android:background="@color/homepage_bg"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:visibility="gone">
+                android:elevation="8dp"
+                android:orientation="vertical"
+                android:visibility="visible">
 
-                <FrameLayout
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_weight="1">
-                    <androidx.appcompat.widget.AppCompatImageButton
-                        android:id="@+id/btnBottomHome"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        android:layout_gravity="center"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="@string/home"
-                        android:padding="12dp"
-                        app:srcCompat="@drawable/ic_home"
-                        app:tint="?attr/colorControlNormal" />
-                </FrameLayout>
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:alpha="0.25"
+                    android:background="?attr/colorOutline" />
 
-                <FrameLayout
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_weight="1">
-                    <androidx.appcompat.widget.AppCompatImageButton
-                        android:id="@+id/btnBottomBookmarks"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        android:layout_gravity="center"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="@string/bookmarks"
-                        android:padding="12dp"
-                        app:srcCompat="@drawable/ic_bookmark_border"
-                        app:tint="?attr/colorControlNormal" />
-                </FrameLayout>
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="56dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
 
-                <FrameLayout
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_weight="1">
-                    <androidx.appcompat.widget.AppCompatImageButton
-                        android:id="@+id/btnBottomSearch"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        android:layout_gravity="center"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="@string/search"
-                        android:padding="12dp"
-                        app:srcCompat="@drawable/ic_search"
-                        app:tint="?attr/colorControlNormal" />
-                </FrameLayout>
-
-                <FrameLayout
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_weight="1">
+                    <!-- 1. Home -->
                     <FrameLayout
-                        android:id="@+id/btnBottomTabs"
-                        android:layout_width="28dp"
-                        android:layout_height="28dp"
-                        android:layout_gravity="center"
-                        android:background="@drawable/bg_tab_badge"
-                        android:contentDescription="@string/tabs">
-                        <TextView
-                            android:id="@+id/tvBottomTabCount"
-                            android:layout_width="match_parent"
-                            android:layout_height="match_parent"
-                            android:gravity="center"
-                            android:text="1"
-                            android:textColor="?android:attr/textColorPrimary"
-                            android:textSize="12sp"
-                            android:textStyle="bold" />
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1">
+                        <androidx.appcompat.widget.AppCompatImageButton
+                            android:id="@+id/btnBottomHome"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:layout_gravity="center"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/home"
+                            android:padding="12dp"
+                            app:srcCompat="@drawable/ic_home"
+                            app:tint="?attr/colorControlNormal" />
                     </FrameLayout>
-                </FrameLayout>
 
-                <FrameLayout
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_weight="1">
-                    <androidx.appcompat.widget.AppCompatImageButton
-                        android:id="@+id/btnBottomMenu"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        android:layout_gravity="center"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="@string/menu"
-                        android:padding="12dp"
-                        app:srcCompat="@drawable/ic_more_vert"
-                        app:tint="?attr/colorControlNormal" />
-                </FrameLayout>
+                    <!-- 2. Bookmark -->
+                    <FrameLayout
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1">
+                        <androidx.appcompat.widget.AppCompatImageButton
+                            android:id="@+id/btnBottomBookmarks"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:layout_gravity="center"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/bookmarks"
+                            android:padding="12dp"
+                            app:srcCompat="@drawable/ic_bookmark_border"
+                            app:tint="?attr/colorControlNormal" />
+                    </FrameLayout>
+
+                    <!-- 3. Search -->
+                    <FrameLayout
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1">
+                        <androidx.appcompat.widget.AppCompatImageButton
+                            android:id="@+id/btnBottomSearch"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:layout_gravity="center"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/search"
+                            android:padding="12dp"
+                            app:srcCompat="@drawable/ic_search"
+                            app:tint="?attr/colorControlNormal" />
+                    </FrameLayout>
+
+                    <!-- 4. Tabs -->
+                    <FrameLayout
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1">
+                        <FrameLayout
+                            android:id="@+id/btnBottomTabs"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:layout_gravity="center"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:clickable="true"
+                            android:contentDescription="@string/tabs"
+                            android:focusable="true">
+                            <FrameLayout
+                                android:layout_width="24dp"
+                                android:layout_height="24dp"
+                                android:layout_gravity="center"
+                                android:background="@drawable/bg_tab_badge">
+                                <TextView
+                                    android:id="@+id/tvBottomTabCount"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="match_parent"
+                                    android:gravity="center"
+                                    android:text="1"
+                                    android:textColor="?android:attr/textColorPrimary"
+                                    android:textSize="12sp"
+                                    android:textStyle="bold" />
+                            </FrameLayout>
+                        </FrameLayout>
+                    </FrameLayout>
+
+                    <!-- 5. Three-Dot Menu -->
+                    <FrameLayout
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1">
+                        <FrameLayout
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:layout_gravity="center">
+                            <androidx.appcompat.widget.AppCompatImageButton
+                                android:id="@+id/btnBottomMenu"
+                                android:layout_width="48dp"
+                                android:layout_height="48dp"
+                                android:layout_gravity="center"
+                                android:background="?attr/selectableItemBackgroundBorderless"
+                                android:contentDescription="@string/menu"
+                                android:padding="12dp"
+                                app:srcCompat="@drawable/ic_more_vert"
+                                app:tint="?attr/colorControlNormal" />
+                            <View
+                                android:id="@+id/badgeBottomMenuUpdate"
+                                android:layout_width="8dp"
+                                android:layout_height="8dp"
+                                android:layout_gravity="top|end"
+                                android:layout_marginTop="10dp"
+                                android:layout_marginEnd="10dp"
+                                android:background="@drawable/bg_notification_dot"
+                                android:visibility="gone" />
+                        </FrameLayout>
+                    </FrameLayout>
+                </LinearLayout>
             </LinearLayout>
-
 
         </LinearLayout>
 

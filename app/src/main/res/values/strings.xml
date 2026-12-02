@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Onyx Browser</string>
+    <string name="app_name">Manta Browser</string>
 
     <!-- Toolbar & Search -->
     <string name="search">Search</string>
@@ -56,6 +56,9 @@
     <string name="desktop_site">Desktop Site</string>
     <string name="find_in_page">Find in Page</string>
     <string name="add_bookmark">Add to Bookmarks</string>
+    <string name="bookmark_menu_add">Add bookmark</string>
+    <string name="bookmark_menu_remove">Remove bookmark</string>
+    <string name="bookmark_menu_view">View bookmarks</string>
     <string name="bookmark_added">Page bookmarked</string>
     <string name="bookmark_removed">Bookmark removed</string>
     <string name="settings">Settings</string>
@@ -74,7 +77,7 @@
     <string name="display_over_apps_desc">System floating window &amp; Picture-in-Picture permissions</string>
 
     <string name="theme_title">Theme</string>
-    <string name="theme_subtitle">Choose how Onyx Browser looks to you</string>
+    <string name="theme_subtitle">Choose how Manta Browser looks to you</string>
     <string name="theme_system">System Default</string>
     <string name="theme_system_desc">Follow device dark mode settings</string>
     <string name="theme_dark">Dark</string>
@@ -281,17 +284,17 @@
     <string name="add_custom">ADD CUSTOM</string>
     <string name="my_shortcuts">MY SHORTCUTS</string>
 
-    <!-- Onyx Downloader -->
-    <string name="onyx_downloader_title">Onyx Downloader</string>
+    <!-- Manta Downloader -->
+    <string name="onyx_downloader_title">Manta Downloader</string>
     <string name="file_details">File Details</string>
     <string name="website_details">Website Details</string>
     <string name="forwarding_cookies_headers">Session cookies &amp; headers forwarded</string>
     <string name="no_external_downloader_found">No External Downloader Found</string>
-    <string name="no_external_downloader_message">No external download manager (1DM, ADM, or FDM) was detected on your device. You can install one from the Play Store or use Onyx Downloader.</string>
+    <string name="no_external_downloader_message">No external download manager (1DM, ADM, or FDM) was detected on your device. You can install one from the Play Store or use Manta Downloader.</string>
     <string name="select_external_downloader">Select Downloader</string>
     <string name="select_downloader_subtitle">Choose an app to download this file</string>
     <string name="get_from_play_store">Open Play Store</string>
-    <string name="use_default_downloader">Use Onyx Downloader</string>
+    <string name="use_default_downloader">Use Manta Downloader</string>
     <string name="url_copied">URL copied to clipboard</string>
     <string name="back">Back</string>
     <string name="copy_url">Copy URL</string>
@@ -451,7 +454,7 @@
     <string name="download_ask">Ask before download</string>
     <string name="download_ask_desc">Show a dialog each time to choose internal or external downloader</string>
     <string name="download_internal">Internal downloader</string>
-    <string name="download_internal_desc">Always use the built-in Onyx Downloader</string>
+    <string name="download_internal_desc">Always use the built-in Manta Downloader</string>
     <string name="download_external">External download manager</string>
     <string name="download_external_desc">Always hand off downloads to a third-party app (1DM, ADM, FDM…)</string>
 
@@ -462,7 +465,7 @@
     <string name="about_title">About</string>
     <string name="about_category">About &amp; Support</string>
     <string name="about_desc">Version info, system details &amp; developer contact</string>
-    <string name="about_app_name">Onyx Browser</string>
+    <string name="about_app_name">Manta Browser</string>
     <string name="about_app_desc">Fast, Private &amp; Modern Web Browser</string>
     <string name="about_section_info">Application &amp; System</string>
     <string name="about_section_support">Support &amp; Community</string>
@@ -477,7 +480,7 @@
     <string name="checking_for_updates">Checking for updates…</string>
     <string name="update_available">Update available</string>
     <string name="update_available_title">New Version Available</string>
-    <string name="app_up_to_date">Onyx Browser is up to date</string>
+    <string name="app_up_to_date">Manta Browser is up to date</string>
     <string name="app_up_to_date_desc">Version %1$s is currently the newest version available.</string>
     <string name="downloading_update">Downloading update…</string>
     <string name="download_and_install">Download &amp; Install</string>
@@ -488,7 +491,7 @@
     <string name="no_release_notes">No release notes provided.</string>
     <string name="later">Later</string>
     <string name="about_subtitle_default">Version, update checker, licenses</string>
-    <string name="update_available_snackbar_msg">Onyx Browser %1$s is available</string>
+    <string name="update_available_snackbar_msg">Manta Browser %1$s is available</string>
     <string name="update_available_subtitle">%1$s is ready to install</string>
     <string name="update_available_about_desc">Update available (%1$s) • Tap to view</string>
 
@@ -523,7 +526,7 @@
     <string name="add_search_widget_desc">Add sleek search bar to your home screen</string>
     <string name="search_widget_pinned_success">Search widget added to home screen</string>
     <string name="search_widget_pin_failed">Could not pin widget automatically</string>
-    <string name="search_widget_manual_add_guide">Touch &amp; hold an empty area on your home screen, tap Widgets, and add Onyx Search Bar.</string>
+    <string name="search_widget_manual_add_guide">Touch &amp; hold an empty area on your home screen, tap Widgets, and add Manta Search Bar.</string>
 
     <!-- APK Installation & Unknown Sources Permission -->
     <string name="install_unknown_apps_title">Install unknown apps</string>
@@ -536,7 +539,7 @@
     <string name="open_in_app_prompt_title">Open in external app?</string>
     <string name="open_in_specific_app_title">Open in %1$s?</string>
     <string name="open_in_app_prompt_desc">This website wants to open an external application on your device.</string>
-    <string name="stay_in_onyx">Stay in Onyx</string>
+    <string name="stay_in_onyx">Stay in Manta</string>
     <string name="open_in_app_action">Open app</string>
 
     <!-- Context Menu -->
@@ -837,6 +840,112 @@
     <string name="home_stat_trackers_ads_blocked">Trackers &amp; Ads\nBlocked</string>
     <string name="home_stat_data_saved">Est. Data\nSaved</string>
     <string name="home_stat_time_saved">Est. Time\nSaved</string>
+
+    <!-- Floating Browser Popup Menu -->
+    <string name="menu_add_tab_to_group">Add tab to group</string>
+    <string name="menu_manage_tab_group">Change tab group</string>
+    <string name="menu_site_controls">Site controls</string>
+    <string name="menu_recent_tabs">Open tabs</string>
+    <string name="menu_translate_ellipsis">Translate…</string>
+    <string name="menu_forward">Forward</string>
+    <string name="menu_reload">Reload</string>
+    <string name="menu_save_page">Save page</string>
+    <string name="menu_choose_tab_group">Add tab to group</string>
+    <string name="menu_create_new_group">Create new group</string>
+    <string name="menu_group_name_hint">Group name</string>
+    <string name="menu_tab_added_to_group">Added tab to %1$s</string>
+    <string name="menu_tab_removed_from_group">Removed tab from group</string>
+
+    <!-- Automation -->
+    <string name="automation_title">Automation</string>
+    <string name="automation_home_title">Automation</string>
+    <string name="automation_home_subtitle">Save data, fill forms, get things done faster.</string>
+    <string name="automation_fill_forms_title">Fill Forms Automatically</string>
+    <string name="automation_fill_forms_subtitle">Use your saved data to fill forms, sign-ups and more. Save time and effort.</string>
+    <string name="automation_add_data">Add Data</string>
+    <string name="automation_my_data">My Data</string>
+    <string name="automation_no_data">No data yet</string>
+    <string name="automation_data_sets_count">%1$d data sets</string>
+    <string name="automation_status">Automation</string>
+    <string name="automation_status_not_running">Not running</string>
+    <string name="automation_quick_actions">Quick Actions</string>
+    <string name="automation_create_automation">Create Automation</string>
+    <string name="automation_view_logs">View Logs</string>
+    <string name="automation_add_data_title">Add Data</string>
+    <string name="automation_add_data_subtitle">Choose how you want to add your data.</string>
+    <string name="automation_paste_manually">Paste Manually</string>
+    <string name="automation_paste_manually_desc">Copy and paste your data from anywhere.</string>
+    <string name="automation_upload_txt">Upload TXT File</string>
+    <string name="automation_upload_txt_desc">Upload a text file with your data (one entry per line).</string>
+    <string name="automation_create_new_group">Create New Group</string>
+    <string name="automation_create_new_group_desc">Start a new data set to organize your information.</string>
+    <string name="automation_coming_soon">Coming soon</string>
+    <string name="automation_back">Back</string>
+    <string name="automation_paste_title">Paste Data</string>
+    <string name="automation_field_name_label">Field name</string>
+    <string name="automation_field_name_placeholder">e.g. Phone Number</string>
+    <string name="automation_values_label">Values (one per line)</string>
+    <string name="automation_values_placeholder">+91 9876543210\n+91 9876543211\n+91 9876543212</string>
+    <string name="automation_values_count">%1$d values</string>
+    <string name="automation_save_with_count">Save %1$d values</string>
+    <string name="automation_delete">Delete</string>
+    <string name="automation_delete_confirm">Delete this data set?</string>
+    <string name="automation_cancel">Cancel</string>
+    <string name="automation_imported_group">Imported</string>
+    <string name="automation_no_entries">No entries yet</string>
+    <string name="automation_file_load_error">Could not read file</string>
+    <string name="automation_create_title">Create Automation</string>
+    <string name="automation_create_desc">Configure how the system should use your data to fill forms.</string>
+    <string name="automation_select_dataset">Select Data Set</string>
+    <string name="automation_fill_mode">Fill Mode</string>
+    <string name="automation_mode_in_series">In Series</string>
+    <string name="automation_mode_in_series_desc">Use data in order (1, 2, 3, …).</string>
+    <string name="automation_mode_random">Random</string>
+    <string name="automation_mode_random_desc">Use random data from the set.</string>
+    <string name="automation_target_forms">Target Forms</string>
+    <string name="automation_target_signup">Sign Up Form</string>
+    <string name="automation_start_automation">Start Automation</string>
+    <string name="automation_no_dataset">Add a data set first</string>
+    <string name="automation_running_title">Automation Running</string>
+    <string name="automation_filling_form">Filling form…</string>
+    <string name="automation_using_dataset">Using data from %1$s</string>
+    <string name="automation_completed_count">Completed</string>
+    <string name="automation_remaining_count">Remaining</string>
+    <string name="automation_total_count">Total</string>
+    <string name="automation_current_entry">Current Entry</string>
+    <string name="automation_pause">Pause</string>
+    <string name="automation_completed_title">Automation Completed!</string>
+    <string name="automation_completed_desc">All forms have been filled successfully using your saved data.</string>
+    <string name="automation_data_set_label">Data Set</string>
+    <string name="automation_mode_label">Mode</string>
+    <string name="automation_total_filled_label">Total Filled</string>
+    <string name="automation_view_logs_btn">View Logs</string>
+    <string name="automation_run_again">Run Again</string>
+    <string name="automation_select_placeholder">Select a data set</string>
+    <string name="automation_import_title">Import Data</string>
+    <string name="automation_import_review_title">Review Found Data</string>
+    <string name="automation_import_hint">Paste your .txt file here </string>
+    <string name="automation_import_placeholder">John Doe\njohn@example.com\n+91 9876543210\n15/05/1990</string>
+    <string name="automation_analyze">Analyze Text</string>
+    <string name="automation_import_empty">No data found. Try different text.</string>
+    <string name="automation_import_found">Found %1$d items. Select the ones you want to save:</string>
+    <string name="automation_import_save">Save Selected</string>
+    <string name="automation_generate_form_data">Generate Full Form Data</string>
+    <string name="automation_generate_form_data_desc">Auto-create a detailed data set for signup and contact forms.</string>
+    <string name="automation_generate_title">Generate Form Data</string>
+    <string name="automation_generate_desc">We will create a data set with all the standard form fields. Give it a name and save.</string>
+    <string name="automation_generate_name_placeholder">e.g. Signup Form</string>
+    <string name="automation_generate_preview">Preview</string>
+    <string name="automation_generate_save">Generate and Save</string>
+    <string name="automation_rename">Rename</string>
+    <string name="automation_rename_title">Rename group</string>
+    <string name="automation_pin">Pin</string>
+    <string name="automation_unpin">Unpin</string>
+    <string name="automation_more_options">More options</string>
+    <string name="automation_entries_count">%1$d entries</string>
+    <string name="automation_group_name_label">Group name (e.g. Signups)</string>
+    <string name="automation_save">Save</string>
+    <string name="menu_automation">Automation</string>
 </resources>
 
 

@@ -68,7 +68,7 @@ object WebErrorHandler {
         "ERR_NETWORK_ACCESS_DENIED" to ErrorDefinition(
             category = SyntheticNavigationState.ErrorCategory.OFFLINE,
             title = "Network access denied",
-            descriptionTemplate = "Onyx Browser was blocked from accessing the network.",
+            descriptionTemplate = "Manta Browser was blocked from accessing the network.",
             checklist = listOf(
                 "Check if Airplane Mode is on",
                 "Check mobile data or Wi-Fi permissions in Android Settings",
@@ -86,8 +86,8 @@ object WebErrorHandler {
         // ====================================================================
         "ERR_BLOCKED_BY_CLIENT" to ErrorDefinition(
             category = SyntheticNavigationState.ErrorCategory.SHIELDS_BLOCKED,
-            title = "Blocked by Onyx Shields",
-            descriptionTemplate = "Onyx Shields blocked %s to protect your privacy and shield you from unwanted trackers, deceptive ads, or malware.",
+            title = "Blocked by Manta Shields",
+            descriptionTemplate = "Manta Shields blocked %s to protect your privacy and shield you from unwanted trackers, deceptive ads, or malware.",
             checklist = listOf(
                 "Identified as cross-site tracker, deceptive site, or intrusive ad domain",
                 "You can temporarily allow this domain or adjust Shields & Privacy Settings"
@@ -115,7 +115,7 @@ object WebErrorHandler {
         "ERR_BLOCKED_BY_ORB" to ErrorDefinition(
             category = SyntheticNavigationState.ErrorCategory.SECURITY,
             title = "Blocked by Opaque Resource Blocking",
-            descriptionTemplate = "Onyx Browser blocked a cross-origin resource from %s to protect against side-channel data leaks.",
+            descriptionTemplate = "Manta Browser blocked a cross-origin resource from %s to protect against side-channel data leaks.",
             checklist = listOf(
                 "The requested resource was blocked by Chromium's Opaque Resource Blocking (ORB) security standard",
                 "This protects your browsing session against cross-site data disclosure"
@@ -618,7 +618,7 @@ object WebErrorHandler {
         "ERR_CERT_UNABLE_TO_CHECK_REVOCATION" to ErrorDefinition(
             category = SyntheticNavigationState.ErrorCategory.SECURITY,
             title = "Your connection is not private",
-            descriptionTemplate = "Onyx Browser was unable to check if the security certificate for %s has been revoked.",
+            descriptionTemplate = "Manta Browser was unable to check if the security certificate for %s has been revoked.",
             checklist = listOf(
                 "The certificate revocation server (OCSP/CRL) is unreachable",
                 "Check your internet connection and try again"
@@ -798,7 +798,7 @@ object WebErrorHandler {
         "ERR_SSL_CLIENT_AUTH_PRIVATE_KEY_ACCESS_DENIED" to ErrorDefinition(
             category = SyntheticNavigationState.ErrorCategory.SECURITY,
             title = "Client certificate access denied",
-            descriptionTemplate = "Onyx Browser was denied access to the private key for %s.",
+            descriptionTemplate = "Manta Browser was denied access to the private key for %s.",
             checklist = listOf(
                 "Permission to access the Android KeyStore credential was denied",
                 "Grant access to the requested client key"
@@ -813,7 +813,7 @@ object WebErrorHandler {
         "ERR_SSL_PROTOCOL_ERROR" to ErrorDefinition(
             category = SyntheticNavigationState.ErrorCategory.SECURITY,
             title = "SSL protocol error",
-            descriptionTemplate = "Onyx Browser and the server at %s could not establish a secure connection.",
+            descriptionTemplate = "Manta Browser and the server at %s could not establish a secure connection.",
             checklist = listOf(
                 "The server sent invalid or malformed SSL/TLS handshake data",
                 "The server may be running outdated or unsupported encryption software"
@@ -954,7 +954,7 @@ object WebErrorHandler {
             title = "URL scheme not allowed",
             descriptionTemplate = "The web address uses a scheme that is disallowed in this context.",
             checklist = listOf(
-                "Onyx Browser restricts loading certain internal or restricted URI protocols",
+                "Manta Browser restricts loading certain internal or restricted URI protocols",
                 "Check the URL address prefix"
             ),
             primaryButtonText = "Search Web",
@@ -966,7 +966,7 @@ object WebErrorHandler {
         "ERR_UNKNOWN_URL_SCHEME" to ErrorDefinition(
             category = SyntheticNavigationState.ErrorCategory.INVALID_URL,
             title = "Unknown URL scheme",
-            descriptionTemplate = "Onyx Browser does not know how to handle the address protocol in %s.",
+            descriptionTemplate = "Manta Browser does not know how to handle the address protocol in %s.",
             checklist = listOf(
                 "The link requires an external application that is not installed on your device",
                 "Verify the link address"
@@ -1138,7 +1138,7 @@ object WebErrorHandler {
         "ERR_PROXY_CONNECTION_FAILED" to ErrorDefinition(
             category = SyntheticNavigationState.ErrorCategory.GENERIC,
             title = "Proxy connection failed",
-            descriptionTemplate = "Onyx Browser cannot connect to the configured proxy server.",
+            descriptionTemplate = "Manta Browser cannot connect to the configured proxy server.",
             checklist = listOf(
                 "Check your proxy server address and port in Settings",
                 "Verify that the proxy server is online and running",
@@ -1461,7 +1461,7 @@ object WebErrorHandler {
             descriptionTemplate = "The local file or document could not be located at this path.",
             checklist = listOf(
                 "The file may have been moved, renamed, or deleted",
-                "Verify file storage permissions for Onyx Browser"
+                "Verify file storage permissions for Manta Browser"
             ),
             primaryButtonText = "Reload",
             primaryButtonAction = "reload",
@@ -1472,7 +1472,7 @@ object WebErrorHandler {
         "ERR_FILE_ACCESS_FAILED" to ErrorDefinition(
             category = SyntheticNavigationState.ErrorCategory.FILE_ERROR,
             title = "File access failed",
-            descriptionTemplate = "Onyx Browser was unable to read the local file.",
+            descriptionTemplate = "Manta Browser was unable to read the local file.",
             checklist = listOf(
                 "Check storage permissions in Android Settings",
                 "The file may be locked by another application"
@@ -1542,7 +1542,7 @@ object WebErrorHandler {
         "ERR_INSUFFICIENT_RESOURCES" to ErrorDefinition(
             category = SyntheticNavigationState.ErrorCategory.GENERIC,
             title = "Insufficient system resources",
-            descriptionTemplate = "Onyx Browser ran out of system resources while loading %s.",
+            descriptionTemplate = "Manta Browser ran out of system resources while loading %s.",
             checklist = listOf(
                 "Close other open tabs or background apps",
                 "Reload the page to try again"
@@ -1556,7 +1556,7 @@ object WebErrorHandler {
         "ERR_OUT_OF_MEMORY" to ErrorDefinition(
             category = SyntheticNavigationState.ErrorCategory.GENERIC,
             title = "Out of memory",
-            descriptionTemplate = "Onyx Browser ran out of memory while displaying this webpage.",
+            descriptionTemplate = "Manta Browser ran out of memory while displaying this webpage.",
             checklist = listOf(
                 "Close other browser tabs to free up device memory",
                 "Restart the browser if the page continues to crash"

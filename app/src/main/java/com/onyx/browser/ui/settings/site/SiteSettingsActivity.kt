@@ -496,11 +496,10 @@ private fun PermissionCategorySheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.background
     ) {
         Column(
             modifier = Modifier
-                .padding(horizontal = 20.dp)
                 .padding(bottom = 32.dp)
                 .verticalScroll(scrollState)
         ) {
@@ -509,25 +508,30 @@ private fun PermissionCategorySheet(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(bottom = 14.dp)
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
             )
 
-            options.forEachIndexed { index, option ->
-                RadioPreference(
-                    title = option,
-                    selected = index == currentSelectedIndex,
-                    onClick = {
-                        currentSelectedIndex = index
-                        onOptionSelected(index)
-                    }
-                )
+            CardContainer {
+                options.forEachIndexed { index, option ->
+                    RadioPreference(
+                        title = option,
+                        selected = index == currentSelectedIndex,
+                        position = com.onyx.browser.ui.components.groupPositionFor(index, options.size),
+                        onClick = {
+                            currentSelectedIndex = index
+                            onOptionSelected(index)
+                        }
+                    )
+                }
             }
 
             if (category == "Desktop") {
                 Spacer(modifier = Modifier.height(20.dp))
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -548,36 +552,39 @@ private fun PermissionCategorySheet(
                     CategoryHeader(title = "ALWAYS DESKTOP")
                     CardContainer {
                         desktopExceptions.sorted().forEach { domain ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = domain,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Desktop mode forced",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                IconButton(onClick = {
-                                    prefs.setSiteDesktopModeState(domain, SitePermissionState.ASK)
-                                    desktopExceptions = prefs.desktopDomains
-                                    mobileExceptions = prefs.mobileDomains
-                                    onExceptionsChanged()
-                                }) {
-                                    Icon(
-                                        imageVector = Icons.Default.Delete,
-                                        contentDescription = "Remove exception",
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
+                            com.onyx.browser.ui.components.ExpressiveGroupSurface {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = domain,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Desktop mode forced",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(onClick = {
+                                        prefs.setSiteDesktopModeState(domain, SitePermissionState.ASK)
+                                        desktopExceptions = prefs.desktopDomains
+                                        mobileExceptions = prefs.mobileDomains
+                                        onExceptionsChanged()
+                                    }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Delete,
+                                            contentDescription = "Remove exception",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -588,36 +595,39 @@ private fun PermissionCategorySheet(
                     CategoryHeader(title = "ALWAYS MOBILE")
                     CardContainer {
                         mobileExceptions.sorted().forEach { domain ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = domain,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Mobile layout forced",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                IconButton(onClick = {
-                                    prefs.setSiteDesktopModeState(domain, SitePermissionState.ASK)
-                                    desktopExceptions = prefs.desktopDomains
-                                    mobileExceptions = prefs.mobileDomains
-                                    onExceptionsChanged()
-                                }) {
-                                    Icon(
-                                        imageVector = Icons.Default.Delete,
-                                        contentDescription = "Remove exception",
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
+                            com.onyx.browser.ui.components.ExpressiveGroupSurface {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = domain,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Mobile layout forced",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(onClick = {
+                                        prefs.setSiteDesktopModeState(domain, SitePermissionState.ASK)
+                                        desktopExceptions = prefs.desktopDomains
+                                        mobileExceptions = prefs.mobileDomains
+                                        onExceptionsChanged()
+                                    }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Delete,
+                                            contentDescription = "Remove exception",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -629,7 +639,7 @@ private fun PermissionCategorySheet(
                         text = "No site exceptions configured",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+                        modifier = Modifier.padding(start = 24.dp, top = 4.dp)
                     )
                 }
             }
@@ -716,11 +726,5 @@ private fun PermissionCategorySheet(
 
 @Composable
 private fun CategoryHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 24.dp, top = 16.dp, bottom = 6.dp)
-    )
+    com.onyx.browser.ui.components.ExpressiveSectionHeader(title = title)
 }

@@ -63,7 +63,7 @@ object ReleaseFeedParser {
                                 entries.add(
                                     AtomEntry(
                                         tag = tag,
-                                        title = title ?: "Onyx Browser $tag",
+                                        title = title ?: "Manta Browser $tag",
                                         contentHtml = contentHtml ?: ""
                                     )
                                 )
@@ -95,7 +95,7 @@ object ReleaseFeedParser {
             val tag = if (tagMatcher.find()) tagMatcher.group(1)?.trim() ?: continue else continue
 
             val titleMatcher = Pattern.compile("<title[^>]*>([^<]+)</title>").matcher(entryContent)
-            val title = if (titleMatcher.find()) titleMatcher.group(1)?.trim() ?: "Onyx Browser $tag" else "Onyx Browser $tag"
+            val title = if (titleMatcher.find()) titleMatcher.group(1)?.trim() ?: "Manta Browser $tag" else "Manta Browser $tag"
 
             val contentMatcher = Pattern.compile("<content[^>]*>([\\s\\S]*?)</content>").matcher(entryContent)
             val rawHtml = if (contentMatcher.find()) contentMatcher.group(1) ?: "" else ""

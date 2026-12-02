@@ -717,7 +717,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="About Onyx"
+                                    android:text="About Manta"
                                     android:textColor="@color/settings_title_text"
                                     android:textSize="15sp"
                                     android:textStyle="bold" />

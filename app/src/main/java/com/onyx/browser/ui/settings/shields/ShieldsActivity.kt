@@ -413,7 +413,7 @@ fun ShieldsScreen(
             CategoryHeader("Trackers & Ads")
             CardContainer {
                 SwitchPreference(
-                    title = "Onyx Shields (AdBlock)",
+                    title = "Manta Shields (AdBlock)",
                     subtitle = "Block ads, malicious trackers, and popups natively via Brave adblock-rust",
                     icon = Icons.Default.Shield,
                     checked = isAdBlock,
@@ -433,6 +433,7 @@ fun ShieldsScreen(
                 SwitchPreference(
                     title = "Auto-Redirect AMP Pages",
                     subtitle = "Bypass Google AMP cache to load canonical websites directly",
+                    icon = Icons.Default.Https,
                     checked = isAmpRedirect,
                     onCheckedChange = onAmpRedirectChange
                 )
@@ -440,6 +441,7 @@ fun ShieldsScreen(
                 SwitchPreference(
                     title = "De-AMP Tracking Links",
                     subtitle = "Strip click-tracking query parameters from outgoing URLs",
+                    icon = Icons.Default.Security,
                     checked = isTrackingRedirect,
                     onCheckedChange = onTrackingRedirectChange
                 )
@@ -457,6 +459,7 @@ fun ShieldsScreen(
                 SwitchPreference(
                     title = "Block All JavaScript",
                     subtitle = "Disable JavaScript execution globally (can break interactive web pages)",
+                    icon = Icons.Default.Code,
                     checked = isGlobalScriptBlocked,
                     onCheckedChange = onGlobalScriptBlockedChange
                 )
@@ -474,12 +477,14 @@ fun ShieldsScreen(
                 PreferenceItem(
                     title = "Cookie Blocking Policy",
                     subtitle = cookieModeText,
+                    icon = Icons.Default.Security,
                     onClick = onCookieModeClick
                 )
 
                 PreferenceItem(
                     title = "Clear Data on Exit",
                     subtitle = clearOnExitSummary,
+                    icon = Icons.Default.Shield,
                     onClick = onClearOnExitClick
                 )
             }
@@ -497,6 +502,7 @@ fun ShieldsScreen(
                 SwitchPreference(
                     title = "Language Fingerprint Protection",
                     subtitle = "Standardize navigator.languages to mask regional device identity",
+                    icon = Icons.Default.Security,
                     checked = isFingerprintLang,
                     onCheckedChange = onFingerprintLangChange
                 )
@@ -504,6 +510,7 @@ fun ShieldsScreen(
                 SwitchPreference(
                     title = "WebRTC IP Leak Protection",
                     subtitle = "Prevent local and public IP discovery during WebRTC calls",
+                    icon = Icons.Default.Shield,
                     checked = isWebRtc,
                     onCheckedChange = onWebRtcChange
                 )
@@ -514,6 +521,7 @@ fun ShieldsScreen(
                 SwitchPreference(
                     title = "Cosmetic Element Blocking",
                     subtitle = "Collapse ad placeholders and empty banners cleanly",
+                    icon = Icons.Default.FilterList,
                     checked = isBlockElement,
                     onCheckedChange = onBlockElementChange
                 )
@@ -521,6 +529,7 @@ fun ShieldsScreen(
                 SwitchPreference(
                     title = "Element Blocking in Private Tabs",
                     subtitle = "Apply cosmetic hides in incognito browsing sessions",
+                    icon = Icons.Default.FilterList,
                     checked = isElementInPrivate,
                     onCheckedChange = onElementInPrivateChange
                 )
@@ -528,6 +537,7 @@ fun ShieldsScreen(
                 PreferenceItem(
                     title = "Manage Blocked Elements",
                     subtitle = blockedElementsSummary,
+                    icon = Icons.Default.FilterList,
                     onClick = onManageBlockedElementsClick
                 )
             }
@@ -537,6 +547,7 @@ fun ShieldsScreen(
                 SwitchPreference(
                     title = "Block Social Trackers",
                     subtitle = "Block third-party social buttons and cross-site telemetry",
+                    icon = Icons.Default.Shield,
                     checked = isSocialMedia,
                     onCheckedChange = onSocialMediaChange
                 )
@@ -545,6 +556,7 @@ fun ShieldsScreen(
                     SwitchPreference(
                         title = "Allow Google Sign-In",
                         subtitle = "Permit Google authentication dialogs on external sites",
+                        icon = Icons.Default.Security,
                         checked = isGoogleSignIn,
                         onCheckedChange = onGoogleSignInChange
                     )
@@ -552,6 +564,7 @@ fun ShieldsScreen(
                     SwitchPreference(
                         title = "Allow Facebook Logins",
                         subtitle = "Permit Facebook login SDK dialogs",
+                        icon = Icons.Default.Security,
                         checked = isFacebook,
                         onCheckedChange = onFacebookChange
                     )
@@ -559,6 +572,7 @@ fun ShieldsScreen(
                     SwitchPreference(
                         title = "Allow Twitter / X Embeds",
                         subtitle = "Display embedded tweets in articles",
+                        icon = Icons.Default.Security,
                         checked = isTwitter,
                         onCheckedChange = onTwitterChange
                     )
@@ -566,6 +580,7 @@ fun ShieldsScreen(
                     SwitchPreference(
                         title = "Allow LinkedIn Embeds",
                         subtitle = "Display embedded LinkedIn posts",
+                        icon = Icons.Default.Security,
                         checked = isLinkedIn,
                         onCheckedChange = onLinkedInChange
                     )
@@ -586,6 +601,7 @@ fun ShieldsScreen(
                     PreferenceItem(
                         title = "DNS Provider",
                         subtitle = dnsProviderText,
+                        icon = Icons.Default.Dns,
                         onClick = onDnsProviderClick
                     )
                 }
@@ -596,6 +612,7 @@ fun ShieldsScreen(
                 SwitchPreference(
                     title = "Block 'Open in App' Banners",
                     subtitle = "Defuse annoying prompts asking to open native apps like Reddit or Quora",
+                    icon = Icons.Default.Shield,
                     checked = isBlockAppBanner,
                     onCheckedChange = onBlockAppBannerChange
                 )
@@ -603,6 +620,7 @@ fun ShieldsScreen(
                 SwitchPreference(
                     title = "Send 'Do Not Track' Request",
                     subtitle = "Include DNT: 1 header with outgoing HTTP requests",
+                    icon = Icons.Default.Security,
                     checked = isDoNotTrack,
                     onCheckedChange = onDoNotTrackChange
                 )
@@ -625,11 +643,10 @@ private fun SingleChoiceBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.background
     ) {
         Column(
             modifier = Modifier
-                .padding(horizontal = 20.dp)
                 .padding(bottom = 32.dp)
         ) {
             Text(
@@ -637,15 +654,18 @@ private fun SingleChoiceBottomSheet(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(bottom = 12.dp)
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
             )
 
-            options.forEachIndexed { index, option ->
-                RadioPreference(
-                    title = option,
-                    selected = index == selectedIndex,
-                    onClick = { onSelect(index) }
-                )
+            CardContainer {
+                options.forEachIndexed { index, option ->
+                    RadioPreference(
+                        title = option,
+                        selected = index == selectedIndex,
+                        position = com.onyx.browser.ui.components.groupPositionFor(index, options.size),
+                        onClick = { onSelect(index) }
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -655,11 +675,5 @@ private fun SingleChoiceBottomSheet(
 
 @Composable
 private fun CategoryHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 24.dp, top = 16.dp, bottom = 6.dp)
-    )
+    com.onyx.browser.ui.components.ExpressiveSectionHeader(title = title)
 }

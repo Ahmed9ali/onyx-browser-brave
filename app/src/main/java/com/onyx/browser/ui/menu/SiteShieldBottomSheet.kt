@@ -298,38 +298,35 @@ fun SiteShieldSheetLayout(
 
         // Master Shields Card with Counter
         CardContainer {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isShieldsActive) "Onyx Shields UP" else "Onyx Shields DOWN",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+            com.onyx.browser.ui.components.ExpressiveGroupSurface {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isShieldsActive) "Manta Shields UP" else "Manta Shields DOWN",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
 
-                    Text(
-                        text = if (isShieldsActive) "$blockedCount trackers & ads blocked" else "Protection paused for this site",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 2.dp)
+                        Text(
+                            text = if (isShieldsActive) "$blockedCount trackers & ads blocked" else "Protection paused for this site",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
+
+                    Switch(
+                        checked = isShieldsActive,
+                        onCheckedChange = onShieldsToggle,
+                        colors = com.onyx.browser.ui.components.appSwitchColors()
                     )
                 }
-
-                Switch(
-                    checked = isShieldsActive,
-                    onCheckedChange = onShieldsToggle,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                        checkedTrackColor = MaterialTheme.colorScheme.primary,
-                        uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
-                )
             }
         }
 

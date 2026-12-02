@@ -186,7 +186,7 @@ open class BrowserWebViewClient(
         private val BLOCKED_SUBFRAME_BYTES: ByteArray =
             "<!-- blocked subframe -->".toByteArray(java.nio.charset.StandardCharsets.UTF_8)
         private val BLOCKED_MAIN_FRAME_HTML_BYTES: ByteArray =
-            "<!DOCTYPE html><html><head><title>Blocked by Onyx Shields</title></head><body></body></html>".toByteArray(java.nio.charset.StandardCharsets.UTF_8)
+            "<!DOCTYPE html><html><head><title>Blocked by Manta Shields</title></head><body></body></html>".toByteArray(java.nio.charset.StandardCharsets.UTF_8)
         private val BLOCKED_STORAGE_ACCESS_BYTES: ByteArray =
             "Access to private app storage is blocked.".toByteArray(java.nio.charset.StandardCharsets.UTF_8)
         private val GSI_STUB_BYTES: ByteArray = """
@@ -448,7 +448,7 @@ open class BrowserWebViewClient(
             "text/plain",
             "UTF-8",
             403,
-            "Blocked by Onyx Shields",
+            "Blocked by Manta Shields",
             headers,
             EmptyInputStream
         )
@@ -601,7 +601,7 @@ open class BrowserWebViewClient(
                                 "text/html",
                                 "UTF-8",
                                 403,
-                                "Blocked by Onyx Shields",
+                                "Blocked by Manta Shields",
                                 BLOCKED_MAIN_FRAME_WILDCARD_HEADERS,
                                 ByteArrayInputStream(BLOCKED_MAIN_FRAME_HTML_BYTES)
                             )
@@ -670,19 +670,22 @@ open class BrowserWebViewClient(
 
     override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
         val didCrash = detail?.didCrash() ?: false
-        android.util.Log.e("BrowserWebViewClient", "WebView render process exited: didCrash=$didCrash")
+        android.util.Log.w("BrowserWebViewClient", "WebView render process exited: didCrash=$didCrash")
 
         try {
             val onyxWv = view as? BrowserWebView
             val tabId = onyxWv?.tabId
-            if (tabId != null && tabId.isNotBlank()) {
-                val parent = onyxWv.parent as? android.view.ViewGroup
-                parent?.removeView(onyxWv)
-                tabActionCallback?.onRendererCrash(tabId)
-                onyxWv.destroy()
+            (view?.parent as? android.view.ViewGroup)?.removeView(view)
+            if (tabActionCallback != null && !tabId.isNullOrBlank()) {
+                // TabCoordinator.handleRendererCrash evicts and calls destroySafely(isRendererDead = true) once
+                tabActionCallback.onRendererCrash(tabId)
+            } else if (onyxWv != null) {
+                onyxWv.destroySafely(isRendererDead = true)
+            } else {
+                view?.destroy()
             }
         } catch (t: Throwable) {
-            android.util.Log.e("BrowserWebViewClient", "Error handling onRenderProcessGone", t)
+            android.util.Log.w("BrowserWebViewClient", "Handled onRenderProcessGone cleanup", t)
         }
 
         // Return true to prevent host application termination by the OS
@@ -1049,7 +1052,9 @@ open class BrowserWebViewClient(
         if (preferences.isDoNotTrackEnabled && !isAuthOrMeta) {
             val dntJs = """
                 (function() {
-                    Object.defineProperty(navigator, 'doNotTrack', { get: function() { return '1'; } });
+                    try {
+                        Object.defineProperty(navigator, 'doNotTrack', { get: function() { return '1'; }, configurable: true });
+                    } catch(e) {}
                 })();
             """.trimIndent()
             view?.evaluateJavascript(dntJs, null)
@@ -1060,8 +1065,8 @@ open class BrowserWebViewClient(
             val langJs = """
                 (function() {
                     try {
-                        Object.defineProperty(navigator, 'language', { get: function() { return 'en-US'; } });
-                        Object.defineProperty(navigator, 'languages', { get: function() { return ['en-US', 'en']; } });
+                        Object.defineProperty(navigator, 'language', { get: function() { return 'en-US'; }, configurable: true });
+                        Object.defineProperty(navigator, 'languages', { get: function() { return ['en-US', 'en']; }, configurable: true });
                     } catch(e) {}
                 })();
             """.trimIndent()
@@ -1134,6 +1139,7 @@ open class BrowserWebViewClient(
             com.onyx.browser.ui.menu.ElementPickerManager.resetPickerState()
         }
         val onyxWv = view as? BrowserWebView
+        onyxWv?.registerAutomationBridges()
         if (onyxWv?.isLoadingSyntheticPage == true) {
             // This onPageStarted event was triggered by loading the synthetic error page.
             // Reset the flag but preserve currentSyntheticState and lastFailingUrl.
@@ -1362,6 +1368,9 @@ open class BrowserWebViewClient(
     override fun onPageFinished(view: WebView?, url: String?) {
         super.onPageFinished(view, url)
         val onyxWv = view as? BrowserWebView
+        if (onyxWv != null && onyxWv.currentSyntheticState == null && !isSyntheticOrDataUrl(url ?: "")) {
+            onyxWv.onAutomationPageFinished()
+        }
         if (!url.isNullOrBlank()) {
             val isSyntheticError = onyxWv?.currentSyntheticState != null
             val isSyntheticData = isSyntheticOrDataUrl(url)

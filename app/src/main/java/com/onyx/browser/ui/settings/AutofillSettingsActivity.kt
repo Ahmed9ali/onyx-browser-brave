@@ -10,17 +10,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.onyx.browser.autofill.ActivePasswordManagerInfo
@@ -28,6 +27,7 @@ import com.onyx.browser.autofill.AutofillHelper
 import com.onyx.browser.data.preferences.BrowserPreferences
 import com.onyx.browser.ui.components.AppTopBar
 import com.onyx.browser.ui.components.CardContainer
+import com.onyx.browser.ui.components.ExpressiveSectionHeader
 import com.onyx.browser.ui.components.PreferenceItem
 import com.onyx.browser.ui.theme.OnyxTheme
 
@@ -88,6 +88,7 @@ fun AutofillSettingsScreen(
         topBar = {
             AppTopBar(
                 title = "Autofill & Passwords",
+                subtitle = "Credential Manager & WebAuthn passkeys",
                 onBackClick = onBackClick
             )
         },
@@ -100,7 +101,10 @@ fun AutofillSettingsScreen(
                 .verticalScroll(scrollState)
                 .padding(bottom = 32.dp)
         ) {
-            CategoryHeader("Password Manager & Credential Providers")
+            ExpressiveSectionHeader(
+                title = "Password Manager & Credential Providers",
+                icon = Icons.Default.Key
+            )
             CardContainer {
                 val title = if (manager != null) "${manager.appName} Active" else "No Autofill Service Selected"
                 val subtitle = if (manager != null) {
@@ -125,15 +129,4 @@ fun AutofillSettingsScreen(
             }
         }
     }
-}
-
-@Composable
-private fun CategoryHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 24.dp, top = 16.dp, bottom = 6.dp)
-    )
 }

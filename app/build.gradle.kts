@@ -14,7 +14,7 @@ android {
     val envRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
 
     defaultConfig {
-        applicationId = "com.onyx.browser"
+        applicationId = "com.onyx.browser.wyclch"
         minSdk = 26
         targetSdk = 35
         versionCode = propVersionCode ?: (if (envRunNumber != null) 1000 + envRunNumber else 1)
@@ -50,6 +50,21 @@ android {
     }
 
     signingConfigs {
+        create("debugConfig") {
+            val rootDebugKeystore = file("${rootDir}/debug.keystore")
+            if (rootDebugKeystore.exists()) {
+                storeFile = rootDebugKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            } else {
+                val defaultDebug = getByName("debug")
+                storeFile = defaultDebug.storeFile
+                storePassword = defaultDebug.storePassword
+                keyAlias = defaultDebug.keyAlias
+                keyPassword = defaultDebug.keyPassword
+            }
+        }
         create("release") {
             val keystorePath = System.getenv("KEYSTORE_PATH")
             val defaultKeystore = rootProject.file("keystore/release.keystore")
@@ -69,7 +84,7 @@ android {
                 keyAlias = envKeyAlias ?: "onyx-browser"
                 keyPassword = envKeyPass ?: envStorePass
             } else {
-                val debugConfig = signingConfigs.getByName("debug")
+                val debugConfig = signingConfigs.getByName("debugConfig")
                 storeFile = debugConfig.storeFile
                 storePassword = debugConfig.storePassword
                 keyAlias = debugConfig.keyAlias
@@ -79,6 +94,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debugConfig")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

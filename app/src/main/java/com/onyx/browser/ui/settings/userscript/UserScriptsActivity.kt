@@ -655,8 +655,20 @@ fun UserScriptsScreen(
                             .fillMaxSize()
                             .padding(bottom = 80.dp)
                     ) {
-                        items(filteredScripts, key = { it.script.id }) { item ->
-                            CardContainer {
+                        item {
+                            com.onyx.browser.ui.components.ExpressiveSectionHeader(
+                                title = "Installed Scripts (${filteredScripts.size})",
+                                icon = Icons.Default.Code
+                            )
+                        }
+
+                        items(filteredScripts.size, key = { idx -> filteredScripts[idx].script.id }) { idx ->
+                            val item = filteredScripts[idx]
+                            val position = com.onyx.browser.ui.components.groupPositionFor(idx, filteredScripts.size)
+                            com.onyx.browser.ui.components.ExpressiveGroupSurface(
+                                position = position,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 1.dp)
+                            ) {
                                 UserScriptItemRow(
                                     item = item,
                                     onToggle = { enabled -> onToggleScript(item, enabled) },
@@ -729,15 +741,15 @@ private fun UserScriptItemRow(
             .fillMaxWidth()
             .clickable(onClick = onEdit)
             .alpha(if (item.script.enabled) 1f else 0.6f)
-            .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+            .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left Icon Badge (Favicon or Deterministic Letter Badge)
+        // Left Icon Badge (Expressive Squircle Favicon or Deterministic Letter Badge)
         if (favicon != null) {
             Box(
                 modifier = Modifier
                     .size(42.dp)
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
@@ -756,7 +768,7 @@ private fun UserScriptItemRow(
                 Box(
                     modifier = Modifier
                         .size(42.dp)
-                        .clip(CircleShape)
+                        .clip(RoundedCornerShape(14.dp))
                         .background(badgeColor),
                     contentAlignment = Alignment.Center
                 ) {
@@ -771,7 +783,7 @@ private fun UserScriptItemRow(
                 Box(
                     modifier = Modifier
                         .size(42.dp)
-                        .clip(CircleShape)
+                        .clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center
                 ) {
@@ -828,26 +840,18 @@ private fun UserScriptItemRow(
             )
         }
 
-        // Switch with Checkmark Thumb
+        // Switch with Check/Close Thumb
         Switch(
             checked = item.script.enabled,
             onCheckedChange = onToggle,
-            thumbContent = if (item.script.enabled) {
-                {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(SwitchDefaults.IconSize)
-                    )
-                }
-            } else null,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                checkedTrackColor = MaterialTheme.colorScheme.primary,
-                checkedIconColor = MaterialTheme.colorScheme.primary,
-                uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant
-            )
+            thumbContent = {
+                Icon(
+                    imageVector = if (item.script.enabled) Icons.Default.Check else Icons.Default.Close,
+                    contentDescription = null,
+                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                )
+            },
+            colors = com.onyx.browser.ui.components.appSwitchColors()
         )
 
         // 3-dot More Options Menu

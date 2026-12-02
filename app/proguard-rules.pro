@@ -213,3 +213,6 @@
 # ------------------------------------------------------------------------------
 -keep class androidx.compose.** { *; }
 -dontwarn androidx.compose.**
+
+# 4. Automation (recorder/executor JS bridges, kept intact for reflection-free JS calls)
+-keep class com.onyx.browser.automation.** { *; }
