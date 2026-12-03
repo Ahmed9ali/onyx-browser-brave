@@ -31,7 +31,7 @@ fun AutomationHomeScreen(
     onGroupClick: (String) -> Unit,
     onViewLogsClick: () -> Unit,
 ) {
-    val groups = VaultRepository.groups.value
+    val groups = VaultRepository.groups.value.newestFirst()
     val scripts = AutomationScriptRepository.allScripts()
 
     val totalUnused = groups.sumOf { it.unusedCount }
@@ -68,53 +68,6 @@ fun AutomationHomeScreen(
         }
 
         Column(modifier = Modifier.padding(16.dp)) {
-            // Main Header Card
-            DdgCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .background(AutomationTheme.colors.brand.accentBlue.copy(alpha = 0.1f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(drawable.ic_automation_24),
-                            contentDescription = null,
-                            tint = AutomationTheme.colors.brand.accentBlue,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(16.dp))
-                    Column {
-                        Text(
-                            text = "Fill Forms Automatically",
-                            color = AutomationTheme.colors.text.primary,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = VarelaRound
-                        )
-                        Text(
-                            text = "Enter target website, pick a group,\nconfigure delays & run 1-by-1",
-                            color = AutomationTheme.colors.text.secondary,
-                            fontSize = 13.sp,
-                            fontFamily = VarelaRound
-                        )
-                    }
-                }
-                
-                Spacer(Modifier.height(16.dp))
-
-                // "Create Automation" button removed here.
-                // The "Add Data" button now routes to the Tabbed MyDataScreen
-                DdgSecondaryButton(
-                    text = "Add Data",
-                    iconRes = drawable.ic_add_24,
-                    onClick = onAddDataClick 
-                )
-            }
-
-            Spacer(Modifier.height(16.dp))
-
             // Stats Row
             Row(
                 modifier = Modifier.fillMaxWidth(),

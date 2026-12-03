@@ -594,3 +594,7 @@ object VaultRepository {
         }
     }
 }
+
+/** Pinned groups first, then the rest newest-first (groups are stored oldest-first). */
+fun List<VaultGroup>.newestFirst(): List<VaultGroup> =
+    filter { it.pinned } + filterNot { it.pinned }.reversed()

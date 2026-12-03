@@ -30,8 +30,11 @@ fun MyScriptsScreen(
     var scriptToRename by remember { mutableStateOf<String?>(null) }
     var renameInput by remember { mutableStateOf("") }
     var overflowMenuFor by remember { mutableStateOf<String?>(null) }
+    var scriptToRun by remember { mutableStateOf<AutomationScript?>(null) }
+    var runCountInput by remember { mutableStateOf("1") }
+    val screenContext = LocalContext.current
 
-    val scripts = AutomationScriptRepository.scripts.value
+    val scripts = AutomationScriptRepository.scripts.value.sortedByDescending { it.createdAt }
 
     Column(
         modifier = Modifier
@@ -86,6 +89,10 @@ fun MyScriptsScreen(
                         script = script,
                         isOverflowOpen = overflowMenuFor == script.id,
                         onCardClick = { onScriptClick(script.id) },
+                        onPlayClick = {
+                            runCountInput = "1"
+                            scriptToRun = script
+                        },
                         onOverflowClick = {
                             overflowMenuFor = if (overflowMenuFor == script.id) null else script.id
                         },
@@ -119,6 +126,26 @@ fun MyScriptsScreen(
         )
     }
 
+    scriptToRun?.let { script ->
+        VaultRepository.init(screenContext)
+        val available = VaultRepository.groups.value
+            .filter { g -> script.groupNames.any { it.equals(g.name, ignoreCase = true) } }
+            .minOfOrNull { it.unusedCount }
+        InAppInputDialog(
+            title = if (available != null) "Run how many times? ($available data sets available)" else "Run how many times?",
+            value = runCountInput,
+            onValueChange = { runCountInput = it.filter(Char::isDigit).take(3) },
+            confirmLabel = "Run",
+            cancelLabel = "Cancel",
+            onConfirm = {
+                val times = (runCountInput.toIntOrNull() ?: 1).coerceIn(1, 999)
+                scriptToRun = null
+                AutomationEngine.launchScriptFromList(script, screenContext, times)
+            },
+            onDismiss = { scriptToRun = null },
+        )
+    }
+
     scriptToRename?.let { id ->
         InAppInputDialog(
             title = "Rename Script",
@@ -140,6 +167,7 @@ private fun ScriptRow(
     script: AutomationScript,
     isOverflowOpen: Boolean,
     onCardClick: () -> Unit,
+    onPlayClick: () -> Unit,
     onOverflowClick: () -> Unit,
     onRenameClick: () -> Unit,
     onDeleteClick: () -> Unit,
@@ -185,7 +213,7 @@ private fun ScriptRow(
                     .size(36.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(AutomationTheme.colors.brand.accentBlue.copy(alpha = 0.1f))
-                    .clickable { AutomationEngine.launchScriptFromList(script, context) },
+                    .clickable { onPlayClick() },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(

@@ -182,7 +182,6 @@ fun GenerateGroupDialog(
     var countText by remember { mutableStateOf("10") }
     var p1 by remember { mutableStateOf("") }
     var p2 by remember { mutableStateOf("") }
-    var isRecurring by remember { mutableStateOf(recurring) }
 
     val type = pickedType ?: DataGenerator.typeForGroup(name)
     val specs = DataGenerator.paramSpecs(type)
@@ -201,19 +200,6 @@ fun GenerateGroupDialog(
         ) {
             BasicText("Generate a new group", style = TextStyle(color = textColor, fontSize = 18.sp, fontWeight = FontWeight.SemiBold))
             LabeledField("Group name (e.g. country, phonenumber, dob2)", name, { name = it.take(40) }, "country", card, textColor, muted, accent)
-
-            BasicText("Group kind", style = TextStyle(color = muted, fontSize = 12.sp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(true to "Recurring", false to "Default").forEach { (flag, label) ->
-                    val sel = isRecurring == flag
-                    Box(
-                        modifier = Modifier
-                            .background(if (sel) accent else card, RoundedCornerShape(50))
-                            .clickable { isRecurring = flag }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                    ) { BasicText(label, style = TextStyle(color = if (sel) Color.White else textColor, fontSize = 14.sp)) }
-                }
-            }
 
             BasicText("Type of data (picked from the name, tap to change)", style = TextStyle(color = muted, fontSize = 12.sp))
             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -249,7 +235,7 @@ fun GenerateGroupDialog(
                             val trimmed = name.trim()
                             val values = DataGenerator.generate(type, count, p1, p2)
                             // create the (empty) group, or reuse the one with this name, then fill it
-                            VaultRepository.addGroup(trimmed, "", if (isRecurring) DataGroupType.RECURRING else DataGroupType.DEFAULT)
+                            VaultRepository.addGroup(trimmed, "", DataGroupType.RECURRING)
                             val actual = VaultRepository.groups.value.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }?.name ?: trimmed
                             VaultRepository.addGeneratedEntries(actual, type, values)
                             onCreated(actual, values.size)

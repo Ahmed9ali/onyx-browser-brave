@@ -83,7 +83,7 @@ object AutomationEngine {
     private const val HUD_VIEW_TAG = "ddg_automation_hud_overlay"
     private const val ASYNC_BRIDGE_NAME = "AutomationAsync"
     private const val MAX_WAIT_MS = 300_000L
-    private const val PAGE_READY_TIMEOUT_MS = 25_000L
+    private const val PAGE_READY_TIMEOUT_MS = 20_000L
     private const val PAGE_READY_POST_MS = 1_000L
 
     private val DYNAMIC_FIELDS = setOf("email", "confirmemail", "phone", "confirmphone", "username", "otp", "country", "countrycode", "dob", "dobyear", "dobmonth", "dobday")
@@ -324,7 +324,7 @@ object AutomationEngine {
     fun updateRunDefaultGroup(group: String) { hudSelectedDefaultGroup = group }
     fun updateRunRepeat(count: Int) { hudRunRepeatCount = count.coerceIn(1, 999) }
 
-    fun launchScriptFromList(script: AutomationScript, context: Context) {
+    fun launchScriptFromList(script: AutomationScript, context: Context, repeatCount: Int = 1) {
         Log.d(TAG, "launchScriptFromList: ${script.name}, groups=${script.groupNames}")
         if (script.groupNames.isEmpty()) {
             Toast.makeText(context, "Script has no data assigned. Edit script first.", Toast.LENGTH_LONG).show()
@@ -338,7 +338,7 @@ object AutomationEngine {
             groupNames = script.groupNames,
             defaultGroupName = script.defaultGroupName.takeIf { it.isNotBlank() },
             mode = "series",
-            targetRepeatCount = 1,
+            targetRepeatCount = repeatCount.coerceIn(1, 999),
             humanize = script.humanize,
             script = script,
         )
@@ -1248,12 +1248,21 @@ object AutomationEngine {
 
     private fun readyProbeJs(quietMs: Long, checkBusy: Boolean): String =
         "var w=window,now=Date.now();" +
-        "if(!w.__ddgMo){w.__ddgLast=now;try{new MutationObserver(function(){w.__ddgLast=Date.now();}).observe(document.documentElement,{subtree:true,childList:true,attributes:true});}catch(e){}w.__ddgMo=1;}" +
+        // only real element additions / removals count as "the page is still building"; text tickers, counters,
+        // animations and style changes are ignored, so busy pages do not keep us waiting forever
+        "if(!w.__ddgMo){w.__ddgLast=now;try{new MutationObserver(function(ms){" +
+            "for(var i=0;i<ms.length;i++){var m=ms[i];" +
+            "for(var j=0;j<m.addedNodes.length;j++){if(m.addedNodes[j].nodeType===1){w.__ddgLast=Date.now();return;}}" +
+            "for(var k=0;k<m.removedNodes.length;k++){if(m.removedNodes[k].nodeType===1){w.__ddgLast=Date.now();return;}}}" +
+        "}).observe(document.documentElement,{subtree:true,childList:true});}catch(e){}w.__ddgMo=1;}" +
         "var busy=false;" +
         (if (checkBusy) "try{var q=document.querySelectorAll('[aria-busy=\"true\"],[role=progressbar],[class*=spinner i],[class*=loader i],[class*=loading i],[class*=skeleton i]');" +
             "for(var i=0;i<30&&i<q.length;i++){var r=q[i].getBoundingClientRect(),cs=getComputedStyle(q[i]);" +
             "if(r.width>24&&r.height>24&&cs.visibility!=='hidden'&&cs.display!=='none'&&cs.opacity!=='0'&&q[i].offsetParent!==null){busy=true;break;}}}catch(e){}" else "") +
-        "return (document.readyState==='complete'&&(now-w.__ddgLast)>=" + quietMs + "&&!busy)?'ok':'wait';"
+        // a blank / not-yet-rendered page (SPA still booting) is NOT ready: wait for real content
+        "var content=false;try{var b=document.body;content=!!b&&((b.innerText||'').trim().length>15||!!document.querySelector('input:not([type=hidden]),select,textarea,button'));}catch(e){}" +
+        "if(document.readyState!=='complete'||!content)return 'wait';" +
+        "return ((now-w.__ddgLast)>=" + quietMs + "&&!busy)?'ok':'loaded';"
 
     /**
      * Waits until the page has really finished: loaded, the DOM has been quiet for [quietMs] and (optionally) no big
@@ -1267,14 +1276,28 @@ object AutomationEngine {
         checkBusy: Boolean = true,
     ) {
         var waited = 0L
+        var loadedSince = 0L   // when the page first had real content AND readyState=complete
         while (waited < maxMs && scope.isActive) {
             val progress = withContext(Dispatchers.Main) { webView.progress }
             val state = try {
-                evaluateJsSuspend(webView, "return (function(){" + readyProbeJs(quietMs, checkBusy && waited < 12_000L) + "})();", 2500L).trim('"')
+                evaluateJsSuspend(webView, "return (function(){" + readyProbeJs(quietMs, checkBusy && waited < 5_000L) + "})();", 2500L).trim('"')
             } catch (_: Exception) { "wait" }
-            if (progress >= 100 && state == "ok") {
+            val now = System.currentTimeMillis()
+            if (state == "ok" && progress >= 100) {
                 Log.d(TAG, "Page ready: progress=$progress waited=${waited}ms")
                 return
+            }
+            if (state == "ok" || state == "loaded") {
+                if (loadedSince == 0L) loadedSince = now
+                // content is there but the page keeps changing (ticker / ads) or a late request holds progress < 100:
+                // do not wait forever, give it a short grace period and go on
+                val grace = if (progress >= 100) 2_500L else 4_000L
+                if (now - loadedSince >= grace) {
+                    Log.d(TAG, "Page usable: progress=$progress state=$state waited=${waited}ms (grace ${grace}ms)")
+                    return
+                }
+            } else {
+                loadedSince = 0L
             }
             if (waited % 2000L == 0L) Log.d(TAG, "Page loading: progress=$progress state=$state waited=${waited}ms")
             delay(200)

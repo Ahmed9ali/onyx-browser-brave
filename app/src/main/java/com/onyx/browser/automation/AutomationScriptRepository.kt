@@ -114,9 +114,9 @@ object AutomationScriptRepository {
     fun scriptsForHost(host: String): List<AutomationScript> =
         scripts.value
             .filter { it.host.equals(host, ignoreCase = true) }
-            .sortedByDescending { it.updatedAt }
+            .sortedByDescending { it.createdAt }
 
-    fun allScripts(): List<AutomationScript> = scripts.value.sortedByDescending { it.updatedAt }
+    fun allScripts(): List<AutomationScript> = scripts.value.sortedByDescending { it.createdAt }
 
     fun hostOfUrl(url: String): String = try {
         Uri.parse(url).host?.lowercase()?.removePrefix("www.") ?: ""

@@ -38,7 +38,7 @@ fun MyDataScreen(
     var showCreateGen by remember { mutableStateOf(false) }
 
     val currentType = if (selectedTab == 0) DataGroupType.RECURRING else DataGroupType.DEFAULT
-    val groups = if (selectedTab == 0) VaultRepository.getRecurringGroups() else VaultRepository.getDefaultGroups()
+    val groups = (if (selectedTab == 0) VaultRepository.getRecurringGroups() else VaultRepository.getDefaultGroups()).newestFirst()
 
     Column(
         modifier = Modifier
