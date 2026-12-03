@@ -50,6 +50,17 @@ android {
     }
 
     signingConfigs {
+        // Standard AGP debug config: use the CI-generated ./debug.keystore when present,
+        // otherwise AGP creates/uses ~/.android/debug.keystore itself (validateSigningDebug never fails).
+        getByName("debug") {
+            val ciKeystore = file("${rootDir}/debug.keystore")
+            if (ciKeystore.exists() && ciKeystore.length() > 0) {
+                storeFile = ciKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
         create("debugConfig") {
             val rootDebugKeystore = file("${rootDir}/debug.keystore")
             if (rootDebugKeystore.exists()) {
@@ -95,7 +106,7 @@ android {
 
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("debugConfig")
+            signingConfig = signingConfigs.getByName("debug")
         }
         release {
             isMinifyEnabled = true
