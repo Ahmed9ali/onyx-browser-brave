@@ -92,6 +92,7 @@
 
   let lastTarget = null;
   let lastPickerEl = null, lastPickerAt = 0, lastPickerType = "", lastPickedText = "";
+  let lastChoiceEl = null, lastChoiceAt = 0;   // v31: custom drop-down recorded as a "choice" step
   let lastWheelCol = null, lastWheelAt = 0;
   const wheelSeen = new WeakMap();   // column -> time it was recorded
   let lastTime = 0;
@@ -395,6 +396,29 @@
     }
     return "";
   }
+  // v31: text that is only a dial code: "+86", "CN +86", "(+972)", "🇮🇱 +972 ▾"
+  function dialOnly(t) {
+    t = String(t || "").replace(/[\uD83C][\uDDE6-\uDDFF]/g, "").replace(/[\u25B2-\u25BF\u2304\u02C5\u2228\u2335]/g, "").replace(/\s+/g, " ").trim();
+    return /^(?:[A-Za-z]{2,3}\s?)?\(?\+\s?\d{1,4}\)?$/.test(t);
+  }
+  // v31: a native <select> whose options are mostly dial codes ("Israel (+972)", "+86")
+  function selectIsDial(el) {
+    try {
+      const o = el.options; if (!o || o.length < 4) return false;
+      let n = 0; for (let i = 0; i < o.length; i++) if (/\+\s?\d{1,4}\b/.test(o[i].text || o[i].label || "") || /^\+?\d{1,4}$/.test(o[i].value || "")) n++;
+      return n >= Math.max(3, o.length * 0.5);
+    } catch (_) { return false; }
+  }
+  // v31: a control with a flag / dial-code class sitting beside a phone box (the flag-only trigger of intl-tel-input and friends)
+  function looksLikeDialPicker(el) {
+    for (let q = el, d = 0; q && d < 4 && q !== document.body; d++, q = q.parentElement) {
+      const cls = String(q.getAttribute && q.getAttribute("class") || "") + " " + (q.id || "");
+      if (q.querySelector && q.querySelector("input:not([type='hidden']),textarea")) return false;
+      if (/(iti__selected|selected-flag|flag-?dropdown|dial|phone-?code|calling-?code|country-?code|prefix)/i.test(cls) && nearPhoneInput(q)) return q;
+    }
+    return false;
+  }
+  function selectIsDialSafe(el) { try { return el.tagName === "SELECT" && selectIsDial(el); } catch (_) { return false; } }
   function nearPhoneInput(el) {
     let cur = el.parentElement;
     for (let d = 0; cur && d < 4; d++, cur = cur.parentElement) {
@@ -424,8 +448,11 @@
     if (dpart === "year") return "dobYear";
     const hasPhoneSibling = !!(el.parentElement && el.parentElement.querySelector("input[type='tel'],input[autocomplete^='tel'],input[name*='phone' i]"));
     const isTextInput = tag === "input" || tag === "textarea";
-    if (!isTextInput && role === "combobox" && /^\+\d{1,4}$/.test(ownText) && (/\b(phone|mobile|tel)\b/.test(context + " " + own) || hasPhoneSibling)) return "countryCode";
-    if (!isTextInput && /^\+\d{1,4}$/.test(ownText) && nearPhoneInput(el)) return "countryCode";
+    if (!isTextInput && role === "combobox" && dialOnly(ownText) && (/\b(phone|mobile|tel)\b/.test(context + " " + own) || hasPhoneSibling)) return "countryCode";
+    if (!isTextInput && dialOnly(ownText) && nearPhoneInput(el)) return "countryCode";
+    if (tag === "select" && selectIsDial(el)) return "countryCode";
+    if (!isTextInput && tag !== "select" && ownText.length <= 40 && /\(?\+\s?\d{1,4}\)?\s*$/.test(ownText) && nearPhoneInput(el)) return "countryCode";
+    if (!isTextInput && ownText.length <= 6 && looksLikeDialPicker(el)) return "countryCode";
 
     // "Confirm email" / "Re-enter e-mail" / "Retype email address" repeats the e-mail box above it (checked before autocomplete="email")
     {
@@ -925,12 +952,12 @@
     let best = null, q = start;
     for (let d = 0; q && d < 5 && q !== document.body; d++, q = q.parentElement) {
       const t = (q.innerText || q.textContent || "").replace(/\s+/g, " ").trim();
-      if (/^\+\d{1,4}$/.test(t)) {
+      if (dialOnly(t)) {
         const r = q.getBoundingClientRect();
         if (r.width <= 260 && r.height <= 120 && !q.querySelector("input,textarea") && nearPhoneInput(q)) best = q;
       } else if (t.length > 0) break;
     }
-    return best;
+    return best || looksLikeDialPicker(start) || null;
   }
   function resolveTarget(path) {
     let actual = null;
@@ -1105,11 +1132,12 @@
             let best = null, q = actual;
             for (let d = 0; q && d < 5 && q !== document.body; d++, q = q.parentElement) {
               const t = (q.innerText || q.textContent || "").replace(/\s+/g, " ").trim();
-              if (/^\+\d{1,4}$/.test(t)) {
+              if (dialOnly(t)) {
                 const r = q.getBoundingClientRect();
                 if (r.width <= 260 && r.height <= 120 && !q.querySelector("input,textarea") && nearPhoneInput(q)) best = q;
               } else if (t.length > 0) break;
             }
+            if (!best) best = looksLikeDialPicker(actual);
             if (best) { actual = best; dialTrigger = true; }
           }
         } catch (_) {}
@@ -1124,6 +1152,7 @@
               !actual.isContentEditable && !actual.hasAttribute("aria-haspopup")) {
             const at = (actual.innerText || actual.textContent || "").replace(/\s+/g, " ").trim();
             let w = actual;
+            if (/\+\s?\d{1,4}/.test(at) || selectIsDialSafe(actual)) w = null;   // a dial code is never a label of the phone box
             for (let d = 0; w && d < 4 && w !== document.body; d++, w = w.parentElement) {
               const ins = w.querySelectorAll("input:not([type='hidden']):not([type='checkbox']):not([type='radio']):not([type='submit']):not([type='button']),textarea");
               if (ins.length === 1) {
@@ -1164,7 +1193,20 @@
       }
       let inferredType = wheel ? wheel.type : classify(actual);
       // a drop-down with options that matches no data type ("monthly volume"): the step re-picks what was chosen now
-      const isChoice = !wheel && tag === "select" && inferredType === "text";
+      let isChoice = !wheel && tag === "select" && inferredType === "text";
+      // v31: a custom (non-native) drop-down with no data type of its own ("Expertise": Beginner / Intermediate / Expert)
+      let customChoice = false;
+      if (!wheel && !isChoice && tag !== "select" && !isTextField(actual) && !dialTrigger && (inferredType === "text" || inferredType === "unknown" || inferredType === "") &&
+          (role === "combobox" || actual.hasAttribute("aria-haspopup") || isCustomSelectLike(actual) || actual.hasAttribute("aria-expanded"))) {
+        isChoice = true; customChoice = true;
+      }
+      // a row of the list that choice just opened is the answer, not a new step
+      if (!wheel && !isChoice && lastChoiceEl && lastChoiceEl !== actual && now - lastChoiceAt < 20000 && tag !== "input" && tag !== "select" && !isTextField(actual)) {
+        let belowC = false;
+        try { const pr = lastChoiceEl.getBoundingClientRect(), ar = actual.getBoundingClientRect(); belowC = ar.top >= pr.top - 4 && ar.top - pr.bottom < 700; } catch (_) {}
+        if (insidePopup(actual) || belowC) { ignore("IGNORED (" + src + "): an option of the list just opened", actual); return; }
+      }
+      if (isChoice) { lastChoiceEl = actual; lastChoiceAt = now; }
       if (isChoice) inferredType = "choice";
       // nothing we know ("Subjects", "Card number"): leave it unassigned so the person can name it (custom field) right in the HUD
       if (!wheel && inferredType === "text" && (tag === "input" || tag === "textarea")) inferredType = "unknown";
@@ -1235,7 +1277,12 @@
         }
         label = cardText || label || "Option";
       }
-      const chosenNow = function (sel) { try { const o = sel.options[sel.selectedIndex]; return o ? (o.text || o.label || o.value || "").replace(/\s+/g, " ").trim().slice(0, 90) : ""; } catch (_) { return ""; } };
+      const chosenNow = function (sel) {
+        try {
+          if (sel.tagName !== "SELECT") return (sel.innerText || sel.textContent || sel.value || "").replace(/\s+/g, " ").trim().slice(0, 90);
+          const o = sel.options[sel.selectedIndex]; return o ? (o.text || o.label || o.value || "").replace(/\s+/g, " ").trim().slice(0, 90) : "";
+        } catch (_) { return ""; }
+      };
       const payload = {
         kind: kind, tag: tag, domType: type,
         name: actual.getAttribute("name") || "",
@@ -1283,8 +1330,22 @@
           sendToBridge(upd, actual);
         };
         try {
-          actual.addEventListener("change", onPick);
-          setTimeout(function () { try { actual.removeEventListener("change", onPick); } catch (_) {} }, 120000);
+          if (customChoice) {
+            // no change event on a custom control: watch what it shows until the new value has stayed for a moment
+            const t0 = chosenNow(actual); let last = t0, stable = 0, ticks = 0, sent = false;
+            const iv = setInterval(function () {
+              ticks++;
+              const t = chosenNow(actual);
+              if (t && t !== t0) { if (t === last) stable++; else { stable = 0; last = t; } } 
+              if (stable >= 2 || ticks > 300) {
+                clearInterval(iv);
+                if (!sent && t && t !== t0) { sent = true; onPick(); }
+              }
+            }, 400);
+          } else {
+            actual.addEventListener("change", onPick);
+            setTimeout(function () { try { actual.removeEventListener("change", onPick); } catch (_) {} }, 120000);
+          }
         } catch (_) {}
       }
 

@@ -788,6 +788,11 @@
     }
     var found = null, opts = [];
     var stuck = 0, lastCount = -1, ghosts = [];
+    // a list that is still being fetched / rendered: give it a few seconds to show rows before judging it
+    if (!scanOnly) {
+      var tw = Date.now();
+      while (Date.now() - tw < 4000) { var o0 = scan(); if (o0.length >= 2) break; await sleep(150); }
+    }
     g.__ddgNeedSwipe = null;
     for (var i = 0; i < 160 && !found; i++) {
       opts = scan();
@@ -939,6 +944,7 @@
       if (!synthClick(trigger)) return { ok: false, err: "custom select trigger could not be clicked" };
       await sleep(450);
       opened = pointSig() !== sigBefore;   // the screen changed: the list is open, so no real tap on the trigger is needed
+      if (!opened) { await sleep(800); opened = pointSig() !== sigBefore; }   // a slow list: do not tap the trigger again and close it
     }
     var found = await findInOpenList(p, trigger, !opened);
     if (!found) {
@@ -1486,6 +1492,15 @@
           // the page put its own date back: write ours once more and leave the box
           try { setValue(value); dispatch(el, "input"); dispatch(el, "change"); el.blur(); } catch (_) {}
           await sleep(150);
+        }
+      }
+      if (!isDob && value) {
+        // a page that is still starting up (hydration) wipes or replaces the box a moment later: look again and write it once more
+        await sleep(450);
+        if (!el.isConnected) { var e2 = null; try { e2 = findElement(p); } catch (_) {} if (e2 && e2.value !== undefined) el = e2; }
+        if (el.isConnected && el.value !== value && !sameEntered(el.value, value)) {
+          try { setValue(value); dispatch(el, "input"); dispatch(el, "change"); } catch (_) {}
+          await sleep(250);
         }
       }
       var ok = el.value === value || sameEntered(el.value, value);

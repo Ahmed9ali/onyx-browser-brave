@@ -3,7 +3,7 @@ package com.onyx.browser.automation
 import org.json.JSONObject
 import java.util.UUID
 
-enum class StepKind { Field, Wait, CaptchaWait, ClickNext, DeleteCookies }
+enum class StepKind { Field, Wait, CaptchaWait, ClickNext, DeleteCookies, Loop }
 
 data class RecordedStep(
     val id: String = UUID.randomUUID().toString(),
@@ -23,6 +23,13 @@ data class RecordedStep(
     val index: Int = -1,
 
     val customValue: String = "",
+    /** Choice steps: name of a My Data field to take the option from. Blank = always pick the recorded option. */
+    val dataKey: String = "",
+
+    /** Loop steps: first / last step (by id) of the block, how many times in total it runs, [waitMs] pause between passes. */
+    val loopFromId: String = "",
+    val loopToId: String = "",
+    val loopTimes: Int = 1,
 
     val waitMs: Long = 0L,
     val buttonLabel: String = "",
@@ -34,6 +41,7 @@ data class RecordedStep(
     val isCaptchaWait get() = kind == StepKind.CaptchaWait
     val isClickNext get() = kind == StepKind.ClickNext
     val isDeleteCookies get() = kind == StepKind.DeleteCookies
+    val isLoop get() = kind == StepKind.Loop
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -51,6 +59,10 @@ data class RecordedStep(
         put("xpath", xpath)
         put("index", index)
         put("customValue", customValue)
+        put("dataKey", dataKey)
+        put("loopFromId", loopFromId)
+        put("loopToId", loopToId)
+        put("loopTimes", loopTimes)
         put("waitMs", waitMs)
         put("buttonLabel", buttonLabel)
         put("verified", verified)
@@ -74,6 +86,10 @@ data class RecordedStep(
             xpath = json.optString("xpath"),
             index = json.optInt("index", -1),
             customValue = json.optString("customValue", ""),
+            dataKey = json.optString("dataKey", ""),
+            loopFromId = json.optString("loopFromId", ""),
+            loopToId = json.optString("loopToId", ""),
+            loopTimes = json.optInt("loopTimes", 1),
             waitMs = json.optLong("waitMs", 0L),
             buttonLabel = json.optString("buttonLabel"),
             verified = json.optBoolean("verified", true),

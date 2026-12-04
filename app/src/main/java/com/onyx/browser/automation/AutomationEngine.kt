@@ -511,6 +511,11 @@ object AutomationEngine {
         if (VaultRepository.splitOrdinal(step.fieldType.lowercase()).first.endsWith("checkbox")) return "true"
         // a drop-down with no data type: the option that was picked while recording (a pool named like the field wins)
         if (step.fieldType == "choice") {
+            if (step.dataKey.isNotBlank()) {
+                val fromData = recurringProfile.fieldByName(step.dataKey) ?: defaultProfile?.fieldByName(step.dataKey)
+                if (!fromData.isNullOrBlank()) return fromData
+                return step.buttonLabel   // no such data field in the group: fall back to the recorded option
+            }
             val byName = recurringProfile.fieldByName(step.name) ?: defaultProfile?.fieldByName(step.name)
             return byName ?: step.buttonLabel
         }
@@ -843,8 +848,11 @@ object AutomationEngine {
             var stepIdx = 0
             var segmentStart = 0       // first step since the last navigation: replayed if the page reloads under us
             var reloadRecoveries = 0
+            val loopPass = HashMap<String, Int>()   // loop step id -> passes of its block already done this cycle
+            var loopJumpTo = -1
 
             while (stepIdx < script.steps.size) {
+                loopJumpTo = -1
                 val step = script.steps[stepIdx]
                 if (!scope.isActive) {
                     Log.d(TAG, "runScriptExecution: scope cancelled at step $stepIdx")
@@ -931,6 +939,24 @@ object AutomationEngine {
                         true
                     }
 
+                    StepKind.Loop -> {
+                        val from = script.steps.indexOfFirst { it.id == step.loopFromId }
+                        val to = script.steps.indexOfFirst { it.id == step.loopToId }
+                        val total = step.loopTimes.coerceIn(1, 999)
+                        val done = loopPass[step.id] ?: 1
+                        if (from in 0..to && to < stepIdx && done < total) {
+                            loopPass[step.id] = done + 1
+                            updateStatus("Loop: pass ${done + 1} of $total (steps ${from + 1}-${to + 1})")
+                            if (step.waitMs > 0) delay(step.waitMs.coerceIn(0L, MAX_WAIT_MS))
+                            // an outer loop starting again must restart the loops inside it
+                            for (k in from until stepIdx) if (script.steps[k].kind == StepKind.Loop && script.steps[k].id != step.id) loopPass.remove(script.steps[k].id)
+                            loopJumpTo = from
+                        } else {
+                            loopPass.remove(step.id)
+                        }
+                        true
+                    }
+
                     StepKind.CaptchaWait -> {
                         _captchaState.postValue(true)
                         updateState(AutomationState.WAITING_CAPTCHA_HUMAN)
@@ -984,7 +1010,7 @@ object AutomationEngine {
                     removeExecutorScript()
                     return
                 }
-                stepIdx++
+                stepIdx = if (loopJumpTo >= 0) loopJumpTo else stepIdx + 1
             }
 
             VaultRepository.markProfileUsed(activeProfile)
@@ -1255,14 +1281,20 @@ object AutomationEngine {
             "for(var j=0;j<m.addedNodes.length;j++){if(m.addedNodes[j].nodeType===1){w.__ddgLast=Date.now();return;}}" +
             "for(var k=0;k<m.removedNodes.length;k++){if(m.removedNodes[k].nodeType===1){w.__ddgLast=Date.now();return;}}}" +
         "}).observe(document.documentElement,{subtree:true,childList:true});}catch(e){}w.__ddgMo=1;}" +
+        // requests still in flight (data for a list, hydration): counted from the first probe on
+        "if(!w.__ddgNet){w.__ddgNet={n:0,t:now};try{var _f=w.fetch;if(_f)w.fetch=function(){var o=w.__ddgNet;o.n++;o.t=Date.now();var pr=_f.apply(this,arguments);try{pr.then(function(){o.n=Math.max(0,o.n-1);o.t=Date.now();},function(){o.n=Math.max(0,o.n-1);o.t=Date.now();});}catch(e){o.n=Math.max(0,o.n-1);}return pr;};" +
+            "var _x=w.XMLHttpRequest&&w.XMLHttpRequest.prototype.send;if(_x)w.XMLHttpRequest.prototype.send=function(){var o=w.__ddgNet;o.n++;o.t=Date.now();this.addEventListener('loadend',function(){o.n=Math.max(0,o.n-1);o.t=Date.now();});return _x.apply(this,arguments);};}catch(e){}}" +
         "var busy=false;" +
-        (if (checkBusy) "try{var q=document.querySelectorAll('[aria-busy=\"true\"],[role=progressbar],[class*=spinner i],[class*=loader i],[class*=loading i],[class*=skeleton i]');" +
-            "for(var i=0;i<30&&i<q.length;i++){var r=q[i].getBoundingClientRect(),cs=getComputedStyle(q[i]);" +
+        (if (checkBusy) "try{var _o=w.__ddgNet;if(_o&&_o.n>0&&(now-_o.t)<6000)busy=true;}catch(e){}try{var q=document.querySelectorAll('[aria-busy=\"true\"],[role=progressbar],[class*=spinner i],[class*=loader i],[class*=loading i],[class*=skeleton i]');" +
+            "for(var i=0;i<30&&i<q.length&&!busy;i++){var r=q[i].getBoundingClientRect(),cs=getComputedStyle(q[i]);" +
             "if(r.width>24&&r.height>24&&cs.visibility!=='hidden'&&cs.display!=='none'&&cs.opacity!=='0'&&q[i].offsetParent!==null){busy=true;break;}}}catch(e){}" else "") +
         // a blank / not-yet-rendered page (SPA still booting) is NOT ready: wait for real content
         "var content=false;try{var b=document.body;content=!!b&&((b.innerText||'').trim().length>15||!!document.querySelector('input:not([type=hidden]),select,textarea,button'));}catch(e){}" +
-        "if(document.readyState!=='complete'||!content)return 'wait';" +
-        "return ((now-w.__ddgLast)>=" + quietMs + "&&!busy)?'ok':'loaded';"
+        "if(!content)return 'wait';" +
+        "if(document.readyState==='loading')return 'wait';" +
+        "if(document.readyState!=='complete')return 'interactive';" +
+        "if(busy)return 'busy';" +
+        "return ((now-w.__ddgLast)>=" + quietMs + ")?'ok':'loaded';"
 
     /**
      * Waits until the page has really finished: loaded, the DOM has been quiet for [quietMs] and (optionally) no big
@@ -1280,18 +1312,28 @@ object AutomationEngine {
         while (waited < maxMs && scope.isActive) {
             val progress = withContext(Dispatchers.Main) { webView.progress }
             val state = try {
-                evaluateJsSuspend(webView, "return (function(){" + readyProbeJs(quietMs, checkBusy && waited < 5_000L) + "})();", 2500L).trim('"')
+                evaluateJsSuspend(webView, "return (function(){" + readyProbeJs(quietMs, checkBusy && waited < 12_000L) + "})();", 2500L).trim('"')
             } catch (_: Exception) { "wait" }
             val now = System.currentTimeMillis()
             if (state == "ok" && progress >= 100) {
                 Log.d(TAG, "Page ready: progress=$progress waited=${waited}ms")
                 return
             }
-            if (state == "ok" || state == "loaded") {
+            // content is there but readyState never reaches "complete" (a hanging tracker): do not wait for it forever
+            if (state == "interactive" && waited >= 8_000L) {
+                Log.d(TAG, "Page usable: still interactive, progress=$progress waited=${waited}ms")
+                return
+            }
+            // an almost empty page (image / canvas only) that the browser says is loaded
+            if (state == "wait" && progress >= 100 && waited >= 6_000L) {
+                Log.d(TAG, "Page usable: loaded but little content, waited=${waited}ms")
+                return
+            }
+            if (state == "ok" || state == "loaded" || state == "busy") {
                 if (loadedSince == 0L) loadedSince = now
-                // content is there but the page keeps changing (ticker / ads) or a late request holds progress < 100:
-                // do not wait forever, give it a short grace period and go on
-                val grace = if (progress >= 100) 2_500L else 4_000L
+                // "loaded": content is there but the page keeps changing (ticker / ads): short grace period.
+                // "busy": a spinner / skeleton / request is really running: wait much longer before giving up.
+                val grace = if (state == "busy") 10_000L else if (progress >= 100) 2_500L else 4_000L
                 if (now - loadedSince >= grace) {
                     Log.d(TAG, "Page usable: progress=$progress state=$state waited=${waited}ms (grace ${grace}ms)")
                     return
@@ -1642,7 +1684,7 @@ object AutomationEngine {
                 plainType == "website" -> "Website Input"
                 plainType == "company" -> "Company Input"
                 plainType == "checkbox" -> FieldTypeMapper.fieldRowLabel("checkbox", obj.optString("displayLabel", "").replace(Regex("[\\s*:]+$"), "").trim())
-                plainType == "choice" -> "Choose " + obj.optString("displayLabel", "option").replace(Regex("([a-z])([A-Z])"), "$1 $2").replace(Regex("[_-]+"), " ").trim()
+                plainType == "choice" -> "Choose " + choiceLabel(obj, chosenNow)
                 else -> FieldTypeMapper.fieldRowLabel(plainType, obj.optString("displayLabel", "").replace(Regex("[\\s*:]+$"), "").trim())
             }
             if (ordinal in 2..9 && stepKind == StepKind.Field && plainType != "choice" && plainType != "checkbox") {
@@ -1685,6 +1727,20 @@ object AutomationEngine {
             Log.e(TAG, "onRecorderElementCaptured parse fail: ${e.message}")
             ackRecorder(seq, false, "error: ${e.message}")
         }
+    }
+
+    /** "Expertise Beginner Intermediate Expert" (a drop-down's whole text) -> "Expertise". */
+    private fun choiceLabel(obj: JSONObject, chosen: String): String {
+        var l = obj.optString("displayLabel", "").replace(Regex("([a-z])([A-Z])"), "$1 $2").replace(Regex("[_-]+"), " ").trim()
+        if (chosen.isNotBlank()) {
+            val idx = l.indexOf(chosen, ignoreCase = true)
+            if (idx > 1) l = l.substring(0, idx).trim()
+        }
+        if (l.length > 32 || l.isBlank() || l == "Element") {
+            l = listOf(obj.optString("ariaLabel"), obj.optString("placeholder"), obj.optString("name").replace(Regex("[_\\-\\[\\]]+"), " "))
+                .map { it.trim() }.firstOrNull { it.isNotBlank() && it.length <= 32 } ?: "dropdown"
+        }
+        return l.take(32)
     }
 
     fun removeRecordedStep(id: String) {

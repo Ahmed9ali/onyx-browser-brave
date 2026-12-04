@@ -61,6 +61,16 @@ fun ScriptDetailScreen(
     var stepToEdit by remember { mutableStateOf<RecordedStep?>(null) }
     var showWaitDialog by remember { mutableStateOf(false) }
     var waitInput by remember { mutableStateOf("2") }
+    // Loop dialog (add / edit)
+    var showLoopDialog by remember { mutableStateOf(false) }
+    var loopEditId by remember { mutableStateOf<String?>(null) }
+    var loopFromIn by remember { mutableStateOf("1") }
+    var loopToIn by remember { mutableStateOf("1") }
+    var loopTimesIn by remember { mutableStateOf("5") }
+    var loopWaitIn by remember { mutableStateOf("0") }
+    // Choice step editor
+    var choiceOptionIn by remember { mutableStateOf("") }
+    var choiceKeyIn by remember { mutableStateOf("") }
 
     // ---- Drag state ----
     var draggedItemId by remember { mutableStateOf<String?>(null) }
@@ -353,7 +363,11 @@ fun ScriptDetailScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { stepToEdit = step }
+                                .clickable {
+                                    choiceOptionIn = step.buttonLabel
+                                    choiceKeyIn = step.dataKey
+                                    stepToEdit = step
+                                }
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -378,13 +392,13 @@ fun ScriptDetailScreen(
 
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    step.displayLabel,
+                                    if (step.isLoop) loopLabel(step, steps) else step.displayLabel,
                                     color = AutomationTheme.colors.text.primary,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    "Type: ${step.kind.name}",
+                                    stepSubtitle(step),
                                     color = AutomationTheme.colors.text.secondary,
                                     fontSize = 12.sp,
                                 )
@@ -643,6 +657,28 @@ fun ScriptDetailScreen(
                         }
                     }
 
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ActionCard(
+                            title = "Loop (repeat steps)",
+                            icon = "🔁",
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            loopEditId = null
+                            loopFromIn = if (steps.isNotEmpty()) steps.size.toString() else "1"
+                            loopToIn = loopFromIn
+                            loopTimesIn = "5"
+                            loopWaitIn = "0"
+                            showAddStepDialog = false
+                            showLoopDialog = true
+                        }
+                    }
+
                     Spacer(Modifier.height(24.dp))
 
                     Text(
@@ -711,6 +747,75 @@ fun ScriptDetailScreen(
         }
     }
 
+    // Loop Dialog
+    if (showLoopDialog) {
+        val n = steps.size
+        val fromN = loopFromIn.toIntOrNull() ?: 0
+        val toN = loopToIn.toIntOrNull() ?: 0
+        val timesN = loopTimesIn.toIntOrNull() ?: 0
+        val valid = n > 0 && fromN in 1..n && toN in fromN..n && timesN in 1..999
+        Dialog(onDismissRequest = { showLoopDialog = false }) {
+            Surface(shape = RoundedCornerShape(16.dp), color = AutomationTheme.colors.backgrounds.surface) {
+                Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
+                    Text("Loop steps", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = AutomationTheme.colors.text.primary)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Repeat a block of steps. Example: from 5 to 9, 5 times = steps 5-9 run 5 times in a row, then the script continues.",
+                        color = AutomationTheme.colors.text.secondary, fontSize = 12.sp,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    LoopNumberField("From step # (1-$n)", loopFromIn) { loopFromIn = it.filter { c -> c.isDigit() }.take(3) }
+                    Spacer(Modifier.height(8.dp))
+                    LoopNumberField("To step # (1-$n)", loopToIn) { loopToIn = it.filter { c -> c.isDigit() }.take(3) }
+                    Spacer(Modifier.height(8.dp))
+                    LoopNumberField("Run the block this many times", loopTimesIn) { loopTimesIn = it.filter { c -> c.isDigit() }.take(3) }
+                    Spacer(Modifier.height(8.dp))
+                    LoopNumberField("Wait between rounds (seconds, optional)", loopWaitIn) { loopWaitIn = it.filter { c -> c.isDigit() }.take(3) }
+                    if (!valid) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Check the numbers: 'To' must not be smaller than 'From', and both must be existing steps.", color = Color(0xFFE5484D), fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    DdgPrimaryButton(
+                        text = if (loopEditId == null) "Add Loop" else "Save Loop",
+                        onClick = {
+                            if (valid) {
+                                val waitMs = (loopWaitIn.toLongOrNull() ?: 0L).coerceIn(0L, 300L) * 1000L
+                                val fromId = steps[fromN - 1].id
+                                val toId = steps[toN - 1].id
+                                val editId = loopEditId
+                                if (editId != null) {
+                                    steps = steps.map {
+                                        if (it.id == editId) it.copy(loopFromId = fromId, loopToId = toId, loopTimes = timesN, waitMs = waitMs) else it
+                                    }
+                                } else {
+                                    val loopStep = RecordedStep(
+                                        sequenceIndex = 0,
+                                        kind = StepKind.Loop,
+                                        displayLabel = "Loop",
+                                        loopFromId = fromId,
+                                        loopToId = toId,
+                                        loopTimes = timesN,
+                                        waitMs = waitMs,
+                                    )
+                                    // the loop sits right after the last step of its block
+                                    val at = toN.coerceAtMost(steps.size)
+                                    val list = steps.toMutableList()
+                                    list.add(at, loopStep)
+                                    steps = list.mapIndexed { i, st -> st.copy(sequenceIndex = i + 1) }
+                                }
+                                showLoopDialog = false
+                                stepToEdit = null
+                            }
+                        },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    DdgSecondaryButton(text = "Cancel", onClick = { showLoopDialog = false })
+                }
+            }
+        }
+    }
+
     // Step Options Dialog
     stepToEdit?.let { step ->
         Dialog(onDismissRequest = { stepToEdit = null }) {
@@ -729,6 +834,42 @@ fun ScriptDetailScreen(
                         color = AutomationTheme.colors.text.secondary,
                         fontSize = 14.sp,
                     )
+                    if (step.isLoop) {
+                        Spacer(Modifier.height(16.dp))
+                        DdgPrimaryButton(
+                            text = "Edit Loop",
+                            onClick = {
+                                loopEditId = step.id
+                                loopFromIn = (steps.indexOfFirst { it.id == step.loopFromId } + 1).coerceAtLeast(1).toString()
+                                loopToIn = (steps.indexOfFirst { it.id == step.loopToId } + 1).coerceAtLeast(1).toString()
+                                loopTimesIn = step.loopTimes.toString()
+                                loopWaitIn = (step.waitMs / 1000).toString()
+                                stepToEdit = null
+                                showLoopDialog = true
+                            },
+                        )
+                    }
+                    if (step.kind == StepKind.Field && step.fieldType == "choice") {
+                        Spacer(Modifier.height(16.dp))
+                        Text("Option to pick", color = AutomationTheme.colors.text.secondary, fontSize = 12.sp)
+                        LoopTextField("Fixed option text", choiceOptionIn) { choiceOptionIn = it }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Or take the option from My Data: type the data field name (e.g. expertise). Leave empty to always pick the fixed option.",
+                            color = AutomationTheme.colors.text.secondary, fontSize = 12.sp,
+                        )
+                        LoopTextField("My Data field name (optional)", choiceKeyIn) { choiceKeyIn = it }
+                        Spacer(Modifier.height(8.dp))
+                        DdgPrimaryButton(
+                            text = "Save option",
+                            onClick = {
+                                steps = steps.map {
+                                    if (it.id == step.id) it.copy(buttonLabel = choiceOptionIn.trim(), dataKey = choiceKeyIn.trim()) else it
+                                }
+                                stepToEdit = null
+                            },
+                        )
+                    }
                     Spacer(Modifier.height(16.dp))
                     DdgSecondaryButton(
                         text = "Delete Step",
@@ -774,4 +915,41 @@ private fun ActionCard(
             fontFamily = VarelaRound,
         )
     }
+}
+
+private fun loopLabel(step: RecordedStep, steps: List<RecordedStep>): String {
+    val a = steps.indexOfFirst { it.id == step.loopFromId } + 1
+    val b = steps.indexOfFirst { it.id == step.loopToId } + 1
+    val wait = if (step.waitMs > 0) ", ${step.waitMs / 1000}s between rounds" else ""
+    return if (a > 0 && b >= a) "Loop steps $a-$b x ${step.loopTimes}$wait" else "Loop (its steps were deleted)"
+}
+
+private fun stepSubtitle(step: RecordedStep): String = when {
+    step.isLoop -> "Type: Loop (repeats a block of steps)"
+    step.kind == StepKind.Field && step.fieldType == "choice" ->
+        if (step.dataKey.isNotBlank()) "Choice - from My Data: ${step.dataKey}" else "Choice - picks: ${step.buttonLabel.ifBlank { "(not set)" }}"
+    else -> "Type: ${step.kind.name}"
+}
+
+@Composable
+private fun LoopNumberField(label: String, value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label, fontSize = 12.sp) },
+        singleLine = true,
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun LoopTextField(label: String, value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label, fontSize = 12.sp) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
