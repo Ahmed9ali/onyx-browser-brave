@@ -665,17 +665,26 @@ fun ScriptDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         ActionCard(
-                            title = "Loop (repeat steps)",
+                            title = "Start Loop",
                             icon = "🔁",
                             modifier = Modifier.weight(1f),
                         ) {
                             loopEditId = null
-                            loopFromIn = if (steps.isNotEmpty()) steps.size.toString() else "1"
-                            loopToIn = loopFromIn
                             loopTimesIn = "5"
-                            loopWaitIn = "0"
                             showAddStepDialog = false
                             showLoopDialog = true
+                        }
+                        ActionCard(
+                            title = "End Loop",
+                            icon = "⏹",
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            steps = steps + RecordedStep(
+                                sequenceIndex = steps.size + 1,
+                                kind = StepKind.LoopEnd,
+                                displayLabel = "End Loop",
+                            )
+                            showAddStepDialog = false
                         }
                     }
 
@@ -747,73 +756,33 @@ fun ScriptDetailScreen(
         }
     }
 
-    // Loop Dialog
+    // Start Loop dialog: how many times the block between Start Loop and End Loop runs
     if (showLoopDialog) {
-        val n = steps.size
-        val fromN = loopFromIn.toIntOrNull() ?: 0
-        val toN = loopToIn.toIntOrNull() ?: 0
-        val timesN = loopTimesIn.toIntOrNull() ?: 0
-        val valid = n > 0 && fromN in 1..n && toN in fromN..n && timesN in 1..999
-        Dialog(onDismissRequest = { showLoopDialog = false }) {
-            Surface(shape = RoundedCornerShape(16.dp), color = AutomationTheme.colors.backgrounds.surface) {
-                Column(modifier = Modifier.fillMaxWidth().padding(20.dp)) {
-                    Text("Loop steps", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = AutomationTheme.colors.text.primary)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Repeat a block of steps. Example: from 5 to 9, 5 times = steps 5-9 run 5 times in a row, then the script continues.",
-                        color = AutomationTheme.colors.text.secondary, fontSize = 12.sp,
+        InAppInputDialog(
+            title = "Run the loop how many times?",
+            value = loopTimesIn,
+            onValueChange = { loopTimesIn = it.filter { c -> c.isDigit() }.take(3) },
+            confirmLabel = if (loopEditId == null) "Add" else "Save",
+            cancelLabel = "Cancel",
+            onConfirm = {
+                val times = (loopTimesIn.toIntOrNull() ?: 2).coerceIn(1, 999)
+                val editId = loopEditId
+                if (editId != null) {
+                    steps = steps.map { if (it.id == editId) it.copy(loopTimes = times, displayLabel = "Start Loop x$times") else it }
+                } else {
+                    steps = steps + RecordedStep(
+                        sequenceIndex = steps.size + 1,
+                        kind = StepKind.LoopStart,
+                        loopTimes = times,
+                        displayLabel = "Start Loop x$times",
                     )
-                    Spacer(Modifier.height(12.dp))
-                    LoopNumberField("From step # (1-$n)", loopFromIn) { loopFromIn = it.filter { c -> c.isDigit() }.take(3) }
-                    Spacer(Modifier.height(8.dp))
-                    LoopNumberField("To step # (1-$n)", loopToIn) { loopToIn = it.filter { c -> c.isDigit() }.take(3) }
-                    Spacer(Modifier.height(8.dp))
-                    LoopNumberField("Run the block this many times", loopTimesIn) { loopTimesIn = it.filter { c -> c.isDigit() }.take(3) }
-                    Spacer(Modifier.height(8.dp))
-                    LoopNumberField("Wait between rounds (seconds, optional)", loopWaitIn) { loopWaitIn = it.filter { c -> c.isDigit() }.take(3) }
-                    if (!valid) {
-                        Spacer(Modifier.height(8.dp))
-                        Text("Check the numbers: 'To' must not be smaller than 'From', and both must be existing steps.", color = Color(0xFFE5484D), fontSize = 12.sp)
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    DdgPrimaryButton(
-                        text = if (loopEditId == null) "Add Loop" else "Save Loop",
-                        onClick = {
-                            if (valid) {
-                                val waitMs = (loopWaitIn.toLongOrNull() ?: 0L).coerceIn(0L, 300L) * 1000L
-                                val fromId = steps[fromN - 1].id
-                                val toId = steps[toN - 1].id
-                                val editId = loopEditId
-                                if (editId != null) {
-                                    steps = steps.map {
-                                        if (it.id == editId) it.copy(loopFromId = fromId, loopToId = toId, loopTimes = timesN, waitMs = waitMs) else it
-                                    }
-                                } else {
-                                    val loopStep = RecordedStep(
-                                        sequenceIndex = 0,
-                                        kind = StepKind.Loop,
-                                        displayLabel = "Loop",
-                                        loopFromId = fromId,
-                                        loopToId = toId,
-                                        loopTimes = timesN,
-                                        waitMs = waitMs,
-                                    )
-                                    // the loop sits right after the last step of its block
-                                    val at = toN.coerceAtMost(steps.size)
-                                    val list = steps.toMutableList()
-                                    list.add(at, loopStep)
-                                    steps = list.mapIndexed { i, st -> st.copy(sequenceIndex = i + 1) }
-                                }
-                                showLoopDialog = false
-                                stepToEdit = null
-                            }
-                        },
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    DdgSecondaryButton(text = "Cancel", onClick = { showLoopDialog = false })
                 }
-            }
-        }
+                showLoopDialog = false
+                showAddStepDialog = false
+                stepToEdit = null
+            },
+            onDismiss = { showLoopDialog = false },
+        )
     }
 
     // Step Options Dialog
@@ -834,16 +803,13 @@ fun ScriptDetailScreen(
                         color = AutomationTheme.colors.text.secondary,
                         fontSize = 14.sp,
                     )
-                    if (step.isLoop) {
+                    if (step.kind == StepKind.LoopStart) {
                         Spacer(Modifier.height(16.dp))
                         DdgPrimaryButton(
-                            text = "Edit Loop",
+                            text = "Change number of times",
                             onClick = {
                                 loopEditId = step.id
-                                loopFromIn = (steps.indexOfFirst { it.id == step.loopFromId } + 1).coerceAtLeast(1).toString()
-                                loopToIn = (steps.indexOfFirst { it.id == step.loopToId } + 1).coerceAtLeast(1).toString()
                                 loopTimesIn = step.loopTimes.toString()
-                                loopWaitIn = (step.waitMs / 1000).toString()
                                 stepToEdit = null
                                 showLoopDialog = true
                             },
@@ -918,6 +884,8 @@ private fun ActionCard(
 }
 
 private fun loopLabel(step: RecordedStep, steps: List<RecordedStep>): String {
+    if (step.kind == StepKind.LoopStart) return "Start Loop x${step.loopTimes}"
+    if (step.kind == StepKind.LoopEnd) return "End Loop"
     val a = steps.indexOfFirst { it.id == step.loopFromId } + 1
     val b = steps.indexOfFirst { it.id == step.loopToId } + 1
     val wait = if (step.waitMs > 0) ", ${step.waitMs / 1000}s between rounds" else ""
@@ -925,6 +893,8 @@ private fun loopLabel(step: RecordedStep, steps: List<RecordedStep>): String {
 }
 
 private fun stepSubtitle(step: RecordedStep): String = when {
+    step.kind == StepKind.LoopStart -> "Loop - steps below repeat until End Loop"
+    step.kind == StepKind.LoopEnd -> "Loop - repeats from the matching Start Loop"
     step.isLoop -> "Type: Loop (repeats a block of steps)"
     step.kind == StepKind.Field && step.fieldType == "choice" ->
         if (step.dataKey.isNotBlank()) "Choice - from My Data: ${step.dataKey}" else "Choice - picks: ${step.buttonLabel.ifBlank { "(not set)" }}"

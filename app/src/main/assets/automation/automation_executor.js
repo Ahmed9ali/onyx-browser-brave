@@ -929,6 +929,101 @@
     return J(await clickOption(found, null, p));
   }
 
+  // ------------------------------------------------------------------ date picker opened by a button ("Pick a date")
+  function calRoot() {
+    var c = document.querySelectorAll('[role=dialog],[role=grid],[class*="calendar" i],[class*="datepicker" i],[class*="date-picker" i],[class*="flatpickr"],[class*="datepick" i],[class*="picker" i],table');
+    var best = null, bl = 1e9;
+    for (var i = 0; i < c.length; i++) {
+      var n = c[i]; if (!visibleLoose(n)) continue;
+      var t = n.innerText || ""; var nums = (t.match(/(^|\D)([1-9]|[12]\d|3[01])(?=\D|$)/g) || []).length;
+      if (nums >= 25 && t.length < bl) { best = n; bl = t.length; }
+    }
+    return best;
+  }
+  function calCurrent(root) {
+    var t = (root.innerText || "").replace(/\s+/g, " ");
+    var m = t.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+(\d{4})\b/i);
+    if (m) return { m: MONTHS.indexOf(lower(m[1])) + 1, y: +m[2] };
+    return null;
+  }
+  function calDay(root, n) {
+    var cs = root.querySelectorAll("button,td,div,span,a,[role=gridcell]");
+    for (var i = 0; i < cs.length; i++) {
+      var c = cs[i]; if (c.children.length > 1) continue;
+      if ((c.textContent || "").trim() !== String(n) || !visibleLoose(c)) continue;
+      var cls = lower(c.getAttribute("class") || "") + " " + lower((c.parentElement && c.parentElement.getAttribute("class")) || "");
+      if (/outside|other-?month|muted|disabled|adjacent|prev-?month|next-?month/.test(cls) || c.getAttribute("aria-disabled") === "true" || c.disabled) continue;
+      return c.querySelector("button") || c;
+    }
+    return null;
+  }
+  async function calClickText(root, txt) {
+    var cs = root.querySelectorAll("button,td,div,span,a,li,[role=gridcell],[role=option]");
+    for (var i = 0; i < cs.length; i++) {
+      var c = cs[i]; if (c.children.length > 1 || !visibleLoose(c)) continue;
+      var t = lower((c.textContent || "").trim());
+      if (t === lower(txt) || (txt.length === 3 && t.slice(0, 3) === lower(txt) && t.length <= 9)) { synthClick(c); await sleep(250); return true; }
+    }
+    return false;
+  }
+  async function fillDateViaPopup(el, p) {
+    var d = parseDate(String(p.wanted || ""));
+    if (!d) return { ok: false, err: 'cannot read "' + p.wanted + '" as a date (use DD/MM/YYYY, YYYY-MM-DD or 15 Aug 1999)' };
+    var root = calRoot();
+    if (!root) { synthClick(el); await sleep(700); root = calRoot(); }
+    if (!root) { await sleep(900); root = calRoot(); }
+    if (!root) return { ok: false, err: "opened the date picker but no calendar appeared" };
+    // year / month drop-downs inside the calendar
+    var sels = root.querySelectorAll("select");
+    for (var si = 0; si < sels.length; si++) {
+      var sl = sels[si], want = null;
+      for (var oi = 0; oi < sl.options.length; oi++) {
+        var ot = lower((sl.options[oi].text || "") + "|" + (sl.options[oi].value || ""));
+        if (ot.indexOf(String(d.y)) >= 0 && /^\d{4}/.test(sl.options[oi].text.trim())) want = sl.options[oi];
+        else if (!/\d{4}/.test(ot) && (lower(sl.options[oi].text).slice(0, 3) === MONTHS[d.m - 1] || String(sl.options[oi].value) === String(d.m - 1))) want = want || sl.options[oi];
+      }
+      if (want) { sl.value = want.value; dispatch(sl, "input"); dispatch(sl, "change"); await sleep(250); root = calRoot() || root; }
+    }
+    var cur = calCurrent(root);
+    if (cur && (cur.y !== d.y || cur.m !== d.m)) {
+      // 1) click the title: most pickers then show years, then months (a 20-year jump in two taps)
+      var title = null, tn = root.querySelectorAll("button,div,span,a,h1,h2,h3,[role=heading]");
+      for (var ti = 0; ti < tn.length; ti++) {
+        var tx = (tn[ti].textContent || "").trim();
+        if (tn[ti].children.length <= 1 && /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+\d{4}$/i.test(tx) && visibleLoose(tn[ti])) { title = tn[ti]; break; }
+      }
+      var drilled = false;
+      if (title) {
+        synthClick(title); await sleep(300);
+        for (var pg = 0; pg < 40 && !drilled; pg++) {
+          root = calRoot() || root;
+          if (await calClickText(root, String(d.y))) { drilled = true; break; }
+          var prevB = root.querySelector('[aria-label*="prev" i],[class*="prev" i],[title*="prev" i]');
+          if (!prevB) break;
+          synthClick(prevB); await sleep(120);
+        }
+        if (drilled) { root = calRoot() || root; await calClickText(root, MONTHS[d.m - 1]); await sleep(200); root = calRoot() || root; }
+      }
+      // 2) fall back to the previous / next arrows
+      cur = calCurrent(root);
+      var guard = 0;
+      while (cur && (cur.y !== d.y || cur.m !== d.m) && guard++ < 700) {
+        var diff = (d.y * 12 + d.m) - (cur.y * 12 + cur.m);
+        var btn = diff < 0
+          ? root.querySelector('[aria-label*="prev" i],[class*="prev" i],[title*="prev" i]')
+          : root.querySelector('[aria-label*="next" i],[class*="next" i],[title*="next" i]');
+        if (!btn) break;
+        synthClick(btn); await sleep(40);
+        root = calRoot() || root;
+        var nc = calCurrent(root); if (!nc) break; cur = nc;
+      }
+    }
+    var day = calDay(root, d.d);
+    if (!day) return { ok: false, err: "calendar: could not find day " + d.d + " of " + String(d.m) + "/" + d.y };
+    synthClick(day); await sleep(350);
+    return { ok: true, via: "calendar" };
+  }
+
   async function chooseCustom(el, p) {
     var wanted = String(p.wanted || "");
     if (!wanted) return { ok: false, err: "no data value available for this field: " + p.fieldType };
@@ -1433,6 +1528,8 @@
       var cb = comboHost(el);
       if (cb) { el = cb; await ensureEnabled(el); return J(await chooseCustom(el, p)); }
       var isNative = tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable;
+      // a date field that is a button ("Pick a date") opening a calendar
+      if (/^dob/.test(p.fieldType || "") && !isNative && !datePart(p)) return J(await fillDateViaPopup(el, p));
       var isCustom = !isNative || el.matches(CUSTOM_SEL) ||
         (tag === "input" && !/^dob/.test(p.fieldType || "") && (el.readOnly || /^(combobox|button)$/.test(lower(el.getAttribute("role"))) || el.hasAttribute("aria-haspopup")));
       if (isCustom) return J(await chooseCustom(el, p));

@@ -3,7 +3,7 @@ package com.onyx.browser.automation
 import org.json.JSONObject
 import java.util.UUID
 
-enum class StepKind { Field, Wait, CaptchaWait, ClickNext, DeleteCookies, Loop }
+enum class StepKind { Field, Wait, CaptchaWait, ClickNext, DeleteCookies, Loop, LoopStart, LoopEnd }
 
 data class RecordedStep(
     val id: String = UUID.randomUUID().toString(),
@@ -41,7 +41,7 @@ data class RecordedStep(
     val isCaptchaWait get() = kind == StepKind.CaptchaWait
     val isClickNext get() = kind == StepKind.ClickNext
     val isDeleteCookies get() = kind == StepKind.DeleteCookies
-    val isLoop get() = kind == StepKind.Loop
+    val isLoop get() = kind == StepKind.Loop || kind == StepKind.LoopStart || kind == StepKind.LoopEnd
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)

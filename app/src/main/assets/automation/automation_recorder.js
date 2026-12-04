@@ -1192,6 +1192,17 @@
         lastWheelCol = actual; lastWheelAt = now; wheelSeen.set(actual, now);
       }
       let inferredType = wheel ? wheel.type : classify(actual);
+      // v32: a button / box that opens a calendar ("Pick a date") is a date of birth, never a choice
+      if (!wheel && tag !== "select" && !isTextField(actual) && (inferredType === "text" || inferredType === "unknown" || inferredType === "")) {
+        let dateTrig = false;
+        try {
+          const lbl = ((actual.innerText || actual.textContent || "") + " " + (actual.getAttribute("aria-label") || "") + " " + (actual.getAttribute("placeholder") || "") + " " + (actual.getAttribute("class") || "") + " " + (actual.id || "")).toLowerCase();
+          if (/\b(date|dob|birth|birthday|calendar|datepicker|date-picker)\b/.test(lbl) || /(date|calendar)/.test(lbl)) dateTrig = true;
+          else if (actual.querySelector && actual.querySelector("[class*='calendar' i],[class*='date' i],[data-icon*='calendar' i],[aria-label*='calendar' i]")) dateTrig = true;
+          else if (actual.matches("[data-datepicker],[data-date-picker],[class*='datepicker' i],[class*='date-picker' i]")) dateTrig = true;
+        } catch (_) {}
+        if (dateTrig) { inferredType = "dob"; lastChoiceEl = actual; lastChoiceAt = now; }
+      }
       // a drop-down with options that matches no data type ("monthly volume"): the step re-picks what was chosen now
       let isChoice = !wheel && tag === "select" && inferredType === "text";
       // v31: a custom (non-native) drop-down with no data type of its own ("Expertise": Beginner / Intermediate / Expert)

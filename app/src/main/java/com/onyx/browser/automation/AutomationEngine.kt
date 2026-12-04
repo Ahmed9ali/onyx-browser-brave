@@ -939,6 +939,35 @@ object AutomationEngine {
                         true
                     }
 
+                    StepKind.LoopStart -> {
+                        loopPass[step.id] = 1
+                        true
+                    }
+
+                    StepKind.LoopEnd -> {
+                        // matching Start Loop = nearest earlier unmatched one
+                        var depth = 0
+                        var startIdx = -1
+                        for (k in stepIdx - 1 downTo 0) {
+                            val kk = script.steps[k].kind
+                            if (kk == StepKind.LoopEnd) depth++
+                            else if (kk == StepKind.LoopStart) { if (depth == 0) { startIdx = k; break } else depth-- }
+                        }
+                        if (startIdx >= 0) {
+                            val start = script.steps[startIdx]
+                            val total = start.loopTimes.coerceIn(1, 999)
+                            val done = loopPass[start.id] ?: 1
+                            if (done < total) {
+                                loopPass[start.id] = done + 1
+                                updateStatus("Loop: round ${done + 1} of $total")
+                                loopJumpTo = startIdx + 1
+                            } else {
+                                loopPass.remove(start.id)
+                            }
+                        }
+                        true
+                    }
+
                     StepKind.Loop -> {
                         val from = script.steps.indexOfFirst { it.id == step.loopFromId }
                         val to = script.steps.indexOfFirst { it.id == step.loopToId }
