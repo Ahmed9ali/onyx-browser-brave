@@ -955,7 +955,8 @@
     var cs = root.querySelectorAll("button,td,div,span,a,[role=gridcell]");
     for (var i = 0; i < cs.length; i++) {
       var c = cs[i]; if (c.children.length > 1) continue;
-      if ((c.textContent || "").trim() !== String(n) || !visibleLoose(c)) continue;
+      // not visibleLoose: the last rows of the grid may sit below the screen edge or under the HUD; they are scrolled into view before the tap
+      if ((c.textContent || "").trim() !== String(n) || !c.getClientRects().length) continue;
       var cls = lower(c.getAttribute("class") || "") + " " + lower((c.parentElement && c.parentElement.getAttribute("class")) || "");
       if (/outside|other-?month|muted|disabled|adjacent|prev-?month|next-?month/.test(cls) || c.getAttribute("aria-disabled") === "true" || c.disabled) continue;
       return c.querySelector("button") || c;
@@ -1019,7 +1020,14 @@
         var txt = dateText(d, dbox.placeholder);
         try { dbox.focus(); } catch (_) {}
         var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-        setter.call(dbox, txt); dispatch(dbox, "input"); dispatch(dbox, "change");
+        // type it character by character (masked / validating boxes only react to real typing)
+        setter.call(dbox, "");
+        for (var ci = 0; ci < txt.length; ci++) {
+          setter.call(dbox, txt.slice(0, ci + 1));
+          try { dbox.dispatchEvent(new InputEvent("input", { data: txt.charAt(ci), inputType: "insertText", bubbles: true })); } catch (_) { dispatch(dbox, "input"); }
+          await sleep(25);
+        }
+        dispatch(dbox, "change");
         await sleep(350);
         var c0 = calCurrent(calRoot() || root);
         if (!c0 || c0.y !== d.y || c0.m !== d.m) {
@@ -1071,21 +1079,31 @@
       }
       // 2) fall back to the previous / next arrows
       cur = calCurrent(root);
-      var guard = 0;
+      var guard = 0, slow = false;
       while (cur && (cur.y !== d.y || cur.m !== d.m) && guard++ < 700) {
         var diff = (d.y * 12 + d.m) - (cur.y * 12 + cur.m);
+        // far away: click many times in a row, then look where we are (one look per 10-12 months instead of one per month)
+        var burst = slow ? 1 : Math.min(Math.abs(diff) > 2 ? Math.abs(diff) - 1 : 1, 12);
         var btn = (diff < 0
           ? root.querySelector('[aria-label*="prev" i],[class*="prev" i],[title*="prev" i]')
           : root.querySelector('[aria-label*="next" i],[class*="next" i],[title*="next" i]')) || calArrow(root, diff < 0 ? -1 : 1);
         if (!btn) break;
-        synthClick(btn); await sleep(40);
-        root = calRoot() || root;
-        var nc = calCurrent(root); if (!nc) break; cur = nc;
+        for (var bi = 0; bi < burst; bi++) { synthClick(btn); await new Promise(function (r) { setTimeout(r, 0); }); }
+        await sleep(burst > 1 ? 120 : 60);
+        if (!root.isConnected) root = calRoot() || root;
+        var nc = calCurrent(root); if (!nc) { root = calRoot() || root; nc = calCurrent(root); if (!nc) break; }
+        // the page ignored the fast clicks: fall back to one click at a time
+        if (burst > 1 && nc.y === cur.y && nc.m === cur.m) slow = true;
+        // overshot (the page took every click): the next round goes the other way, one at a time
+        if (burst > 1 && ((diff < 0 && (nc.y * 12 + nc.m) < (d.y * 12 + d.m)) || (diff > 0 && (nc.y * 12 + nc.m) > (d.y * 12 + d.m)))) slow = true;
+        cur = nc;
       }
     }
     root = calRoot() || root;
     var day = calDay(root, d.d);
     if (!day) return { ok: false, err: "calendar: could not find day " + d.d + " of " + String(d.m) + "/" + d.y };
+    try { day.scrollIntoView({ block: "center", inline: "nearest" }); } catch (_) {}
+    await sleep(150);
     synthClick(day); await sleep(350);
     return { ok: true, via: "calendar" };
   }

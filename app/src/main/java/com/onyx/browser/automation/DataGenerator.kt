@@ -19,6 +19,7 @@ object DataGenerator {
 
     val TYPES: List<GenType> = listOf(
         GenType("email", "Email"),
+        GenType("emailmobile", "Email/Mobile (mixed)"),
         GenType("phone", "Phone number"),
         GenType("password", "Password"),
         GenType("fullname", "Full name"),
@@ -44,6 +45,7 @@ object DataGenerator {
     /** Options of a type: up to two, each with a label and a default. */
     fun paramSpecs(type: String): List<ParamSpec> = when (baseOf(type)) {
         "email" -> listOf(ParamSpec("Domains (comma separated)", "gmail.com,outlook.com,yahoo.com"))
+        "emailmobile" -> listOf(ParamSpec("Share of mobile numbers % (0-100)", "50"), ParamSpec("Mobile digits", "10"))
         "username" -> listOf(ParamSpec("Suffix digits", "3"))
         "phone" -> listOf(ParamSpec("Digits", "10"), ParamSpec("Starts with (optional)", ""))
         "password" -> listOf(ParamSpec("Length", "12"), ParamSpec("Symbols (yes / no)", "yes"))
@@ -123,6 +125,7 @@ object DataGenerator {
 
     private fun one(base: String, a: String, b: String): String = when (base) {
         "email" -> email(a)
+        "emailmobile" -> if (int(0, 99) < (a.toIntOrNull() ?: 50).coerceIn(0, 100)) phone(b.toIntOrNull() ?: 10, "") else email("")
         "phone" -> phone(a.toIntOrNull() ?: 10, b)
         "password" -> password(a.toIntOrNull() ?: 12, !b.equals("no", true) && !b.equals("false", true))
         "fullname" -> cap(pick(FIRST)) + " " + cap(pick(LAST))

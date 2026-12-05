@@ -86,7 +86,7 @@ object AutomationEngine {
     private const val PAGE_READY_TIMEOUT_MS = 20_000L
     private const val PAGE_READY_POST_MS = 1_000L
 
-    private val DYNAMIC_FIELDS = setOf("email", "confirmemail", "phone", "confirmphone", "username", "otp", "country", "countrycode", "dob", "dobyear", "dobmonth", "dobday")
+    private val DYNAMIC_FIELDS = setOf("email", "emailmobile", "confirmemail", "phone", "confirmphone", "username", "otp", "country", "countrycode", "dob", "dobyear", "dobmonth", "dobday")
 
     // Picker-style controls that must always be recorded as Field steps, never as ClickNext.
     private val FORCE_FIELD_TYPES = setOf("country", "countrycode", "currency", "state", "dob", "dobyear", "dobmonth", "dobday")
@@ -1695,7 +1695,11 @@ object AutomationEngine {
 
             // Picker-style controls (country, country code, currency, state, DOB parts) are always Fields,
             // even if the page reported them as a click. This prevents "Country/Region" becoming a Next button.
-            val forceField = FORCE_FIELD_TYPES.contains(looksLike.lowercase())
+            // what the person corrected before (same site + same box, or the same placeholder text anywhere)
+            val learnedType = if (obj.optString("tag").equals("input", true) || obj.optString("tag").equals("textarea", true))
+                LearnedTypes.lookup(VaultRepository.learnedPrefs(), currentHost(), obj.optString("name"), obj.optString("domId"), obj.optString("placeholder"), obj.optString("ariaLabel"))
+            else null
+            val forceField = learnedType != null || FORCE_FIELD_TYPES.contains(looksLike.lowercase())
 
             val stepKind = if (forceField) {
                 StepKind.Field
@@ -1738,6 +1742,7 @@ object AutomationEngine {
 
             val plainType = when {
                 stepKind != StepKind.Field -> ""
+                learnedType != null -> learnedType
                 looksLike.lowercase() in PASS_THROUGH_TYPES -> looksLike.lowercase()
                 else -> FieldTypeMapper.normalizeLooksLike(looksLike)
             }
@@ -1817,8 +1822,16 @@ object AutomationEngine {
         hudRecordedSteps = hudRecordedSteps.filterNot { it.id == id }.mapIndexed { i, s -> s.copy(sequenceIndex = i + 1) }
     }
 
+    private fun currentHost(): String = try { android.net.Uri.parse(currentWebView?.get()?.url.orEmpty()).host.orEmpty() } catch (_: Exception) { "" }
+
+    private fun learnFrom(step: RecordedStep?, type: String) {
+        if (step == null || step.kind != StepKind.Field) return
+        LearnedTypes.learn(VaultRepository.learnedPrefs(), currentHost(), step.name, step.domId, step.placeholder, step.ariaLabel, type)
+    }
+
     fun assignFieldTypeToStep(id: String, canonicalType: String) {
         if (hudMode != HudMode.Recording) return
+        learnFrom(hudRecordedSteps.firstOrNull { it.id == id }, canonicalType)
         hudRecordedSteps = hudRecordedSteps.map { if (it.id == id) it.copy(fieldType = canonicalType, displayLabel = FieldTypeMapper.fieldRowLabel(canonicalType, it.displayLabel), verified = true) else it }
     }
 
@@ -1830,6 +1843,7 @@ object AutomationEngine {
         if (hudMode != HudMode.Recording) return
         val shown = sanitizeString(name.trim(), 40)
         val key = shown.lowercase().filter { it.isLetterOrDigit() }.trimEnd { it in '2'..'9' }.ifBlank { return }
+        learnFrom(hudRecordedSteps.firstOrNull { it.id == id }, key)
         hudRecordedSteps = hudRecordedSteps.map {
             if (it.id == id) it.copy(fieldType = key, displayLabel = "$shown Input", customValue = sanitizeString(fixedValue, 200), verified = true) else it
         }

@@ -28,7 +28,7 @@ import com.onyx.browser.R
 import com.onyx.browser.R.drawable
 
 private val PRESET_FIELD_TYPES = listOf(
-    "email", "password", "confirmPassword", "fullName", "firstName",
+    "email", "emailMobile", "password", "confirmPassword", "fullName", "firstName",
     "lastName", "username", "phone", "message", "subject", "address",
     "city", "zip", "country", "countryCode", "dob", "dob2", "dobDay", "dobMonth", "dobYear",
     "company", "website", "jobTitle", "currency", "otp", "text",

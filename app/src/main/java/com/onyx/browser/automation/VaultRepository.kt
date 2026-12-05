@@ -87,6 +87,7 @@ data class ActiveAutomationProfile(
         return when (normalizedType) {
             "confirmpassword" -> fields["password"]
             "confirmemail" -> fields["email"]
+            "emailmobile" -> fields["email"] ?: fields["phone"]
             "confirmphone" -> fields["phone"]
             "dobyear" -> fields["birthyear"] ?: fields["yearofbirth"] ?: datePartOfDob(fields["dob"], 'y')
             "dobmonth" -> fields["birthmonth"] ?: datePartOfDob(fields["dob"], 'm')
@@ -149,6 +150,9 @@ object VaultRepository {
     private var prefs: SharedPreferences? = null
 
     val groups = mutableStateOf<List<VaultGroup>>(emptyList())
+
+    /** Same preference file, used by [LearnedTypes]. */
+    fun learnedPrefs(): SharedPreferences? = prefs
 
     fun init(context: Context) {
         if (prefs != null) return
@@ -424,6 +428,8 @@ object VaultRepository {
         val (key, ord) = splitOrdinal(entry.fieldType)
         val v = entry.value.trim()
         if (DIAL_CODE.matches(v) && key != "countrycode") return "countrycode"
+        // a group called "Email/Mobile" holds e-mails AND phone numbers: they all feed the one e-mail/mobile pool
+        if (groupName.isNotBlank() && ord <= 1 && key in setOf("email", "phone", "text", "emailmobile") && normalizeFieldKey(groupName) == "emailmobile") return "emailmobile"
         if (ord > 1) return key + ord          // "dob2" etc.: the person chose this pool on purpose
         // A group named "Dob2" holds the SECOND date of birth: its DOB entries belong to the dob2 pool
         if (groupName.isNotBlank()) {
@@ -478,9 +484,10 @@ object VaultRepository {
         var clean = raw.trim().lowercase()
         clean = clean.replace(Regex("\\b(input|field|box|form|text|number)\\b"), "")
         clean = clean.replace(Regex("\\d+"), "")
-        clean = clean.replace(Regex("[_\\-\\s]+"), "")
+        clean = clean.replace(Regex("[_\\-\\s/\\\\.,&+|]+"), "")
         
         return when {
+            clean in listOf("emailmobile", "emailormobile", "emailphone", "emailorphone", "mobileemail", "phoneemail", "mobileoremail", "phoneoremail", "emailandmobile", "emailmobilenumber", "emailphonenumber", "emailormobilenumber", "emailorphonenumber") -> "emailmobile"
             clean in listOf("email", "emailaddress", "mail", "usermail") -> "email"
             clean in listOf("confirmemail", "retypeemail", "repeatemail", "verifyemail") -> "confirmemail"
             clean in listOf("confirmpassword", "retypepassword", "repeatpassword", "verifypassword", "password2", "pass2") -> "confirmpassword"

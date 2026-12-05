@@ -102,7 +102,7 @@ object FieldTypeMapper {
     data class Option(val canonical: String, val label: String)
 
     val assignOptions: List<Option> = listOf(
-        Option("email", "Email"), Option("confirmemail", "Confirm Email"),
+        Option("email", "Email"), Option("emailmobile", "Email/Mobile"), Option("confirmemail", "Confirm Email"),
         Option("password", "Password"), Option("confirmpassword", "Confirm Password"),
         Option("phone", "Phone"), Option("confirmphone", "Confirm Phone"),
         Option("firstname", "First Name"), Option("middlename", "Middle Name"),
@@ -122,7 +122,7 @@ object FieldTypeMapper {
     )
 
     private val looksLikeToCanonical: Map<String, String> = mapOf(
-        "email" to "email", "confirmemail" to "confirmemail",
+        "email" to "email", "emailmobile" to "emailmobile", "confirmemail" to "confirmemail",
         "password" to "password", "confirmpassword" to "confirmpassword",
         "username" to "username", "firstname" to "firstname", "middlename" to "middlename",
         "lastname" to "lastname", "nickname" to "nickname", "fullname" to "fullname",

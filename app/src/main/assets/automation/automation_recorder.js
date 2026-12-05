@@ -513,7 +513,14 @@
     if (type === "date") return "dob";
     // v33: an e-mail box is an e-mail box, whatever its class / name / id say ("name" in "email-name" made it a full name)
     if (isTextInput && (type === "email" || ac === "email" || /^\s*e-?mail(\s+address)?\s*\*?\s*$/i.test(el.getAttribute("placeholder") || "") || /^\s*e-?mail(\s+address)?\s*\*?\s*$/i.test(el.getAttribute("aria-label") || ""))) return "email";
-    if (isTextInput && /\be-?mail\s*(?:\/|\||or|and)\s*(?:mobile|phone|tel|username|user\s*name)|(?:mobile|phone|tel)\s*(?:\/|\||or)\s*e-?mail/i.test(own + " " + context)) return "email";
+    {
+      // the visible label / placeholder decides before class names and name="" attributes do
+      let lab = ""; try { lab = (getLabel(el) || ""); } catch (_) {}
+      const labelish = (lab + " " + (el.getAttribute("placeholder") || "") + " " + (el.getAttribute("aria-label") || "")).toLowerCase();
+      if (isTextInput && /\be-?mail\b/.test(labelish) && /\b(phone|mobile|tel|number)\b/.test(labelish)) return "emailMobile";
+      if (isTextInput && /\be-?mail\b/.test(labelish) && !/\bname\b/.test(labelish)) return "email";
+    }
+    if (isTextInput && /\be-?mail\s*(?:\/|\||or|and)\s*(?:mobile|phone|tel)|(?:mobile|phone|tel)\s*(?:\/|\||or)\s*e-?mail/i.test(own + " " + context)) return "emailMobile";
     if (/\b(user\s*name|username|user\s*id|userid|login\s*name|screen\s*name)\b/.test(own) && !/\b(e-?mail|password|phone)\b/.test(own)) return "username";
     if (freshContext === "countryCode" ||
         /\b(country\s*(calling\s*)?code|calling\s*code|dial(?:ling)?\s*code|phone\s*code|international\s*prefix)\b/.test(c) ||
