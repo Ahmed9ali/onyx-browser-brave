@@ -938,6 +938,11 @@
       var t = n.innerText || ""; var nums = (t.match(/(^|\D)([1-9]|[12]\d|3[01])(?=\D|$)/g) || []).length;
       if (nums >= 25 && t.length < bl) { best = n; bl = t.length; }
     }
+    // the day grid alone has no month title: climb until the title ("December 2026") and the arrows are inside
+    for (var up = 0; best && up < 5 && !/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+\d{4}\b/i.test((best.innerText || "").replace(/\s+/g, " ")); up++) {
+      if (!best.parentElement || best.parentElement === document.body) break;
+      best = best.parentElement;
+    }
     return best;
   }
   function calCurrent(root) {
@@ -966,6 +971,39 @@
     }
     return false;
   }
+  // previous / next arrows found by position: small clickable things left / right of the month title (no aria-label needed)
+  function calArrow(root, dir) {
+    var title = null, tn = root.querySelectorAll("button,div,span,a,h1,h2,h3,[role=heading]");
+    for (var i = 0; i < tn.length; i++) {
+      var tx = (tn[i].textContent || "").trim();
+      if (tn[i].children.length <= 1 && /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+\d{4}$/i.test(tx) && visibleLoose(tn[i])) { title = tn[i]; break; }
+    }
+    if (!title) return null;
+    var tr = title.getBoundingClientRect(), tcy = tr.top + tr.height / 2, best = null, bd = 1e9;
+    var cs = root.querySelectorAll("button,[role=button],a,svg,span,div");
+    for (var j = 0; j < cs.length; j++) {
+      var c = cs[j]; if (c === title || c.contains(title) || title.contains(c)) continue;
+      var r = c.getBoundingClientRect();
+      if (r.width < 8 || r.height < 8 || r.width > 70 || r.height > 70) continue;
+      var cy = r.top + r.height / 2; if (Math.abs(cy - tcy) > 26) continue;
+      var cx = r.left + r.width / 2;
+      var d = dir < 0 ? (tr.left - cx) : (cx - tr.right);
+      if (d < 0) continue;
+      var clickable = c.tagName === "BUTTON" || c.getAttribute("role") === "button" || c.tagName === "A" || getComputedStyle(c).cursor === "pointer" || c.querySelector("svg");
+      if (!clickable) continue;
+      if (d < bd) { bd = d; best = c; }
+    }
+    if (best && best.tagName === "svg" && best.parentElement) best = best.parentElement;
+    return best;
+  }
+  function dateText(d, ph) {
+    function z(n) { return (n < 10 ? "0" : "") + n; }
+    ph = String(ph || "").toLowerCase();
+    if (/^y{2,4}[-\/.]m+[-\/.]d+/.test(ph)) return d.y + "-" + z(d.m) + "-" + z(d.d);
+    if (/^m+[-\/.]d+[-\/.]y/.test(ph)) return z(d.m) + "/" + z(d.d) + "/" + d.y;
+    var sep = (ph.match(/[-.]/) || ["/"])[0];
+    return z(d.d) + sep + z(d.m) + sep + d.y;
+  }
   async function fillDateViaPopup(el, p) {
     var d = parseDate(String(p.wanted || ""));
     if (!d) return { ok: false, err: 'cannot read "' + p.wanted + '" as a date (use DD/MM/YYYY, YYYY-MM-DD or 15 Aug 1999)' };
@@ -973,6 +1011,33 @@
     if (!root) { synthClick(el); await sleep(700); root = calRoot(); }
     if (!root) { await sleep(900); root = calRoot(); }
     if (!root) return { ok: false, err: "opened the date picker but no calendar appeared" };
+    // a date box in the pop-up ("DD/MM/YYYY"): type the date, the calendar follows it
+    try {
+      var dbox = null, ins = (root.parentElement || root).querySelectorAll("input:not([type=hidden]):not([type=checkbox]):not([type=radio])");
+      for (var ii = 0; ii < ins.length; ii++) if (visibleLoose(ins[ii]) && /d{1,2}.?m{1,2}|y{2,4}|mm|dd|date/i.test((ins[ii].placeholder || "") + " " + (ins[ii].getAttribute("aria-label") || ""))) { dbox = ins[ii]; break; }
+      if (dbox) {
+        var txt = dateText(d, dbox.placeholder);
+        try { dbox.focus(); } catch (_) {}
+        var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+        setter.call(dbox, txt); dispatch(dbox, "input"); dispatch(dbox, "change");
+        await sleep(350);
+        var c0 = calCurrent(calRoot() || root);
+        if (!c0 || c0.y !== d.y || c0.m !== d.m) {
+          try { dbox.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true })); } catch (_) {}
+          await sleep(400);
+        }
+        root = calRoot() || root;
+        c0 = calCurrent(root);
+        if (c0 && c0.y === d.y && c0.m === d.m) {
+          var dd0 = calDay(root, d.d);
+          if (dd0) {
+            var wasSel = /selected|active/.test(lower(dd0.getAttribute("class") || "")) || dd0.getAttribute("aria-selected") === "true";
+            if (!wasSel) { synthClick(dd0); await sleep(350); }
+            return { ok: true, via: "calendar (typed)" };
+          }
+        }
+      }
+    } catch (_) {}
     // year / month drop-downs inside the calendar
     var sels = root.querySelectorAll("select");
     for (var si = 0; si < sels.length; si++) {
@@ -998,7 +1063,7 @@
         for (var pg = 0; pg < 40 && !drilled; pg++) {
           root = calRoot() || root;
           if (await calClickText(root, String(d.y))) { drilled = true; break; }
-          var prevB = root.querySelector('[aria-label*="prev" i],[class*="prev" i],[title*="prev" i]');
+          var prevB = root.querySelector('[aria-label*="prev" i],[class*="prev" i],[title*="prev" i]') || calArrow(root, -1);
           if (!prevB) break;
           synthClick(prevB); await sleep(120);
         }
@@ -1009,15 +1074,16 @@
       var guard = 0;
       while (cur && (cur.y !== d.y || cur.m !== d.m) && guard++ < 700) {
         var diff = (d.y * 12 + d.m) - (cur.y * 12 + cur.m);
-        var btn = diff < 0
+        var btn = (diff < 0
           ? root.querySelector('[aria-label*="prev" i],[class*="prev" i],[title*="prev" i]')
-          : root.querySelector('[aria-label*="next" i],[class*="next" i],[title*="next" i]');
+          : root.querySelector('[aria-label*="next" i],[class*="next" i],[title*="next" i]')) || calArrow(root, diff < 0 ? -1 : 1);
         if (!btn) break;
         synthClick(btn); await sleep(40);
         root = calRoot() || root;
         var nc = calCurrent(root); if (!nc) break; cur = nc;
       }
     }
+    root = calRoot() || root;
     var day = calDay(root, d.d);
     if (!day) return { ok: false, err: "calendar: could not find day " + d.d + " of " + String(d.m) + "/" + d.y };
     synthClick(day); await sleep(350);

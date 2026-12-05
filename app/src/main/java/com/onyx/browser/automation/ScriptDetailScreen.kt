@@ -629,7 +629,7 @@ fun ScriptDetailScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             ActionCard(
-                                title = "Clear Tab Data",
+                                title = "Clear Site Data (new user)",
                                 icon = "🧹",
                                 modifier = Modifier.weight(1f),
                             ) {
@@ -638,19 +638,6 @@ fun ScriptDetailScreen(
                                     kind = StepKind.DeleteCookies,
                                     fieldType = "delete_tab",
                                     displayLabel = "Delete Tab Data",
-                                )
-                                showAddStepDialog = false
-                            }
-                            ActionCard(
-                                title = "Clear All Data",
-                                icon = "🔥",
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                steps = steps + RecordedStep(
-                                    sequenceIndex = steps.size + 1,
-                                    kind = StepKind.DeleteCookies,
-                                    fieldType = "delete_all",
-                                    displayLabel = "Delete All Data",
                                 )
                                 showAddStepDialog = false
                             }

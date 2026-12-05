@@ -419,6 +419,31 @@
     return false;
   }
   function selectIsDialSafe(el) { try { return el.tagName === "SELECT" && selectIsDial(el); } catch (_) { return false; } }
+  // v33: rows of a list that just opened next to / under [opener]: "country" (names), "countryCode" (+NN) or "" (anything else)
+  function sniffListType(opener) {
+    const rect = opener.getBoundingClientRect();
+    const texts = [];
+    const nodes = document.querySelectorAll("[role=option],[role=menuitem],li,[class*='option' i],[class*='item' i],[class*='country' i]");
+    for (let i = 0; i < nodes.length && i < 1500 && texts.length < 60; i++) {
+      const n = nodes[i];
+      if (opener.contains(n) || n.querySelector("li,[role=option]")) continue;
+      const r = n.getBoundingClientRect();
+      if (r.width < 40 || r.height < 14 || r.bottom < 0 || r.top > window.innerHeight) continue;
+      if (r.top < rect.top - 4 && !insidePopup(n)) continue;
+      const t = (n.innerText || n.textContent || "").replace(/\s+/g, " ").trim();
+      if (t && t.length <= 60) texts.push(t);
+    }
+    if (texts.length < 4) return "";
+    let dial = 0, names = 0;
+    for (const t of texts) {
+      if (/\+\s?\d{1,4}\b/.test(t)) dial++;
+      const low = t.replace(/[\uD83C][\uDDE6-\uDDFF]/g, "").replace(/\([^)]*\)/g, " ").replace(/\+\s*\d+/g, " ").replace(/[^\p{L}\s.'-]/gu, " ").replace(/\s+/g, " ").trim().toLowerCase();
+      if (COUNTRY_NAMES.has(low)) names++;
+    }
+    if (dial >= Math.max(4, texts.length * 0.5)) return "countryCode";
+    if (names >= Math.max(4, texts.length * 0.4)) return "country";
+    return "";
+  }
   function nearPhoneInput(el) {
     let cur = el.parentElement;
     for (let d = 0; cur && d < 4; d++, cur = cur.parentElement) {
@@ -427,7 +452,10 @@
     return false;
   }
 
+  // "Email/Mobile (without country code)": the words only tell what NOT to type, they are not the country-code picker
+  const NOT_CC = /\(?\b(?:without|excluding|exclude|no|not\s+including|minus)\s+(?:the\s+)?(?:country|area|dial(?:l?ing)?|international)\s*(?:calling\s*)?(?:code|prefix)\)?/gi;
   function classifyCore(el, own, context, freshContext) {
+    own = String(own || "").replace(NOT_CC, " "); context = String(context || "").replace(NOT_CC, " "); freshContext = String(freshContext || "");
     const tag = (el.tagName || "").toLowerCase();
     const type = (el.type || "").toLowerCase();
     const role = (el.getAttribute("role") || "").toLowerCase();
@@ -483,6 +511,9 @@
       return "password";
     }
     if (type === "date") return "dob";
+    // v33: an e-mail box is an e-mail box, whatever its class / name / id say ("name" in "email-name" made it a full name)
+    if (isTextInput && (type === "email" || ac === "email" || /^\s*e-?mail(\s+address)?\s*\*?\s*$/i.test(el.getAttribute("placeholder") || "") || /^\s*e-?mail(\s+address)?\s*\*?\s*$/i.test(el.getAttribute("aria-label") || ""))) return "email";
+    if (isTextInput && /\be-?mail\s*(?:\/|\||or|and)\s*(?:mobile|phone|tel|username|user\s*name)|(?:mobile|phone|tel)\s*(?:\/|\||or)\s*e-?mail/i.test(own + " " + context)) return "email";
     if (/\b(user\s*name|username|user\s*id|userid|login\s*name|screen\s*name)\b/.test(own) && !/\b(e-?mail|password|phone)\b/.test(own)) return "username";
     if (freshContext === "countryCode" ||
         /\b(country\s*(calling\s*)?code|calling\s*code|dial(?:ling)?\s*code|phone\s*code|international\s*prefix)\b/.test(c) ||
@@ -1332,6 +1363,26 @@
       S.pending.set(payload.seq, { el: actual, label: payload.displayLabel || tag });
       if (S.pending.size > 30) S.pending.delete(S.pending.keys().next().value);
       sendToBridge(payload, actual);
+
+      // v33: a tap on a plain button / box that then opens a list of countries or dial codes (Bybit "Location", eBay flag) was
+      // the COUNTRY / COUNTRY CODE picker: turn the step into that field, and ignore the rows tapped inside the list
+      if (!wheel && !isChoice && !isTextField(actual) && tag !== "select" && !isDatePart && kind === "ClickNext") {
+        const opener = actual;
+        const check = function (attempt) {
+          try {
+            const t = sniffListType(opener);
+            if (t) {
+              const upd = { kind: "Update", op: "retype", fieldType: t, cssSelector: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth, seq: ++S.seq };
+              S.pending.set(upd.seq, { el: opener, label: "retype " + t });
+              sendToBridge(upd, opener);
+              lastPickerEl = opener; lastPickerAt = Date.now(); lastPickerType = t;
+              lastChoiceEl = opener; lastChoiceAt = Date.now();
+              lastFieldContext = t; lastFieldContextAt = Date.now();
+            } else if (attempt < 3) setTimeout(function () { check(attempt + 1); }, 600);
+          } catch (_) {}
+        };
+        setTimeout(function () { check(1); }, 500);
+      }
 
       // the option is picked AFTER the tap: tell the step what was chosen
       if (isChoice) {

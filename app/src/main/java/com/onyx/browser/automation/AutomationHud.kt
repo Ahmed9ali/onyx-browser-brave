@@ -387,15 +387,10 @@ private fun HudScriptEditPanel() {
             Column(modifier = Modifier.fillMaxWidth().background(AutomationTheme.colors.backgrounds.surface, RoundedCornerShape(16.dp)).padding(16.dp)) {
                 Text("Delete Site Data", fontFamily = VarelaRound, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
-                Text("This step clears cookies, cache, localStorage, IndexedDB and service workers.", fontFamily = VarelaRound, fontSize = 12.sp, color = AutomationTheme.colors.text.secondary)
+                Text("Wipes everything this website stored: cookies, logins, cache, localStorage, IndexedDB, service workers and its history, so the site sees a brand-new visitor.", fontFamily = VarelaRound, fontSize = 12.sp, color = AutomationTheme.colors.text.secondary)
                 Spacer(Modifier.height(14.dp))
-                DdgPrimaryButton(text = "Delete This Tab Data", onClick = {
+                DdgPrimaryButton(text = "Delete Site Data", onClick = {
                     AutomationEngine.addStepToEditingScript(RecordedStep(sequenceIndex = 0, kind = StepKind.DeleteCookies, fieldType = "delete_tab", displayLabel = "Delete This Tab Data"))
-                    showDeleteDialog = false
-                })
-                Spacer(Modifier.height(8.dp))
-                DdgSecondaryButton(text = "Delete All Data", onClick = {
-                    AutomationEngine.addStepToEditingScript(RecordedStep(sequenceIndex = 0, kind = StepKind.DeleteCookies, fieldType = "delete_all", displayLabel = "Delete All Data"))
                     showDeleteDialog = false
                 })
                 Spacer(Modifier.height(8.dp))

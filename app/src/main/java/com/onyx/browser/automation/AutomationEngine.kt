@@ -932,8 +932,8 @@ object AutomationEngine {
                             } catch (e: Exception) { Log.e(TAG, "Fire dialog failed: ${e.message}") }
                         }
                         try {
-                            if (step.fieldType == "delete_all") clearAllData(webView)
-                            else clearTabData(webView)
+                            // "delete_all" (old scripts) now means the same: wipe THIS site, never every site
+                            clearTabData(webView)
                         } catch (e: Exception) { Log.e(TAG, "Clear data failed: ${e.message}") }
                         delay(500)
                         true
@@ -1215,17 +1215,36 @@ object AutomationEngine {
             val url = webView.url.orEmpty()
             if (url.isNotBlank()) {
                 val cm = CookieManager.getInstance()
-                cm.getCookie(url)?.split(";")?.forEach { cookie ->
-                    val name = cookie.substringBefore("=").trim()
-                    if (name.isNotBlank()) cm.setCookie(url, "$name=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/")
+                val host = try { android.net.Uri.parse(url).host.orEmpty() } catch (_: Exception) { "" }
+                // the host and every parent domain ("a.b.example.com" -> ".b.example.com", ".example.com"): logins often live on the parent
+                val domains = ArrayList<String>()
+                var h = host
+                while (h.contains('.')) { domains.add(h); domains.add(".$h"); h = h.substringAfter('.') }
+                val urls = ArrayList<String>()
+                urls.add(url)
+                if (host.isNotBlank()) { urls.add("https://$host/"); var hh = host; while (hh.count { it == '.' } >= 1) { urls.add("https://$hh/"); hh = hh.substringAfter('.') } }
+                for (u in urls) {
+                    cm.getCookie(u)?.split(";")?.forEach { cookie ->
+                        val name = cookie.substringBefore("=").trim()
+                        if (name.isNotBlank()) {
+                            cm.setCookie(u, "$name=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/")
+                            for (d in domains) cm.setCookie(u, "$name=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; Path=/; Domain=$d")
+                        }
+                    }
                 }
                 cm.flush()
+                try {
+                    val uri = android.net.Uri.parse(url)
+                    val origin = uri.scheme + "://" + uri.host + (if (uri.port > 0) ":" + uri.port else "")
+                    WebStorage.getInstance().deleteOrigin(origin)
+                } catch (_: Exception) {}
             }
-            webView.clearCache(true); webView.clearFormData()
+            webView.clearCache(true); webView.clearFormData(); webView.clearHistory()
             webView.evaluateJavascript("""
                 (function() {
                     try { localStorage.clear(); } catch(_) {}
                     try { sessionStorage.clear(); } catch(_) {}
+                    try { document.cookie.split(';').forEach(function(c){ var n=c.split('=')[0].trim(); if(n) document.cookie=n+'=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'; }); } catch(_) {}
                     try { if (window.indexedDB && window.indexedDB.databases) window.indexedDB.databases().then(dbs => dbs.forEach(db => window.indexedDB.deleteDatabase(db.name))); } catch(_) {}
                     try { if (navigator.serviceWorker) navigator.serviceWorker.getRegistrations().then(regs => regs.forEach(r => r.unregister())); } catch(_) {}
                     try { if (window.caches) caches.keys().then(keys => keys.forEach(k => caches.delete(k))); } catch(_) {}
@@ -1649,6 +1668,27 @@ object AutomationEngine {
                 if (target == null || chosen.isBlank()) { ackRecorder(seq, false, "no choice step to update"); return }
                 hudRecordedSteps = hudRecordedSteps.map { if (it.id == target.id) it.copy(buttonLabel = chosen) else it }
                 ackRecorder(seq, true, "choice: $chosen")
+                return
+            }
+            // the control that was recorded as a plain click turned out to open a country / country-code list: it is a Field
+            if (kindRaw.equals("update", ignoreCase = true) && obj.optString("op") == "retype") {
+                val fh = sanitizeString(obj.optString("frameHost", ""), 120)
+                val css = sanitizeString(obj.optString("cssSelector", ""), 500)
+                val key = if (fh.isNotBlank()) "$FRAME_PREFIX$fh$FRAME_SUFFIX$css" else css
+                val t = FieldTypeMapper.normalizeLooksLike(sanitizeString(obj.optString("fieldType", ""), 50))
+                val target = hudRecordedSteps.lastOrNull { it.kind == StepKind.ClickNext && it.cssSelector == key }
+                if (target == null || t.isBlank()) { ackRecorder(seq, false, "no step to retype"); return }
+                val sameBefore = hudRecordedSteps.count {
+                    it.id != target.id && it.kind == StepKind.Field && VaultRepository.splitOrdinal(it.fieldType).first == VaultRepository.splitOrdinal(t).first
+                }
+                val ord = sameBefore + 1
+                val canon = if (ord in 2..9) t + ord else t
+                var lbl = FieldTypeMapper.fieldRowLabel(t, "")
+                if (ord in 2..9) lbl = if (lbl.endsWith(" Input")) lbl.removeSuffix(" Input") + " $ord Input" else "$lbl $ord"
+                hudRecordedSteps = hudRecordedSteps.map {
+                    if (it.id == target.id) it.copy(kind = StepKind.Field, fieldType = canon, displayLabel = sanitizeString(lbl, 100), buttonLabel = "", verified = true) else it
+                }
+                ackRecorder(seq, true, "retyped as $t")
                 return
             }
             val looksLike = sanitizeString(obj.optString("looksLike", ""), 50)
