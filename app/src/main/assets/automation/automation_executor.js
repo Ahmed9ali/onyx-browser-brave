@@ -953,15 +953,28 @@
   }
   function calDay(root, n) {
     var cs = root.querySelectorAll("button,td,div,span,a,[role=gridcell]");
+    var cand = [];
     for (var i = 0; i < cs.length; i++) {
       var c = cs[i]; if (c.children.length > 1) continue;
-      // not visibleLoose: the last rows of the grid may sit below the screen edge or under the HUD; they are scrolled into view before the tap
+      // not visibleLoose: the last rows of the grid may sit below the screen edge; they are scrolled into view before the tap
       if ((c.textContent || "").trim() !== String(n) || !c.getClientRects().length) continue;
-      var cls = lower(c.getAttribute("class") || "") + " " + lower((c.parentElement && c.parentElement.getAttribute("class")) || "");
-      if (/outside|other-?month|muted|disabled|adjacent|prev-?month|next-?month/.test(cls) || c.getAttribute("aria-disabled") === "true" || c.disabled) continue;
-      return c.querySelector("button") || c;
+      if (c.getAttribute("aria-disabled") === "true" || c.disabled === true) continue;
+      cand.push(c);
     }
-    return null;
+    // a <td> and the <button> in it both say "10": keep the innermost
+    cand = cand.filter(function (a) { return !cand.some(function (b) { return b !== a && a.contains(b); }); });
+    if (cand.length > 1) {
+      // days of the neighbouring months: first try the page's own "outside" marks (tokens, so tailwind "disabled:opacity-50" does not count) ...
+      var real = cand.filter(function (c) {
+        var toks = ((c.getAttribute("class") || "") + " " + ((c.parentElement && c.parentElement.getAttribute("class")) || "")).split(/\s+/);
+        return !toks.some(function (t) { return t.indexOf(":") < 0 && /(^|[-_])(outside|other-?month|adjacent|prev-?month|next-?month)($|[-_])/i.test(t); }) && c.getAttribute("data-outside") === null && c.getAttribute("data-outside-month") === null;
+      });
+      if (real.length) cand = real;
+      // ... then by place in the grid: 1-7 also appear at the end (next month), 22-31 also at the start (previous month)
+      if (cand.length > 1) cand = [n <= 7 ? cand[0] : cand[cand.length - 1]];
+    }
+    var d = cand[0];
+    return d ? (d.querySelector("button") || d) : null;
   }
   async function calClickText(root, txt) {
     var cs = root.querySelectorAll("button,td,div,span,a,li,[role=gridcell],[role=option]");

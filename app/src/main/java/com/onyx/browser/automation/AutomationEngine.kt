@@ -817,13 +817,15 @@ object AutomationEngine {
                 val pool = if (base == "dobyear" || base == "dobmonth" || base == "dobday") "dob" + (if (ord > 1) ord.toString() else "") else slot
                 if (!CONFIRM_OF.containsKey(base)) needs[pool] = 1   // a confirm box repeats its e-mail / phone / password: no data of its own
             }
-            val activeProfile = VaultRepository.acquireMergedProfile(config.groupNames, config.mode, needs)
-            if (activeProfile == null) {
+            val firstProfile = VaultRepository.acquireMergedProfile(config.groupNames, config.mode, needs)
+            if (firstProfile == null) {
                 updateStatus("All selected recurring groups are empty or used.")
                 _dataExhaustedState.postValue(true)
                 updateState(AutomationState.WAITING_DATA_EXHAUSTED)
                 return
             }
+
+            var activeProfile: ActiveAutomationProfile = firstProfile
 
             val defaultProfile = if (!config.defaultGroupName.isNullOrBlank() && !config.groupNames.contains(config.defaultGroupName)) {
                 VaultRepository.acquireMergedProfile(listOf(config.defaultGroupName), "default", needs)
@@ -960,6 +962,35 @@ object AutomationEngine {
                             if (done < total) {
                                 loopPass[start.id] = done + 1
                                 updateStatus("Loop: round ${done + 1} of $total")
+                                // every round takes the NEXT entry of each data pool used inside the loop (e-mail 1, then e-mail 2, ...)
+                                val pools = mutableSetOf<String>()
+                                val bases = mutableSetOf<String>()
+                                for (k in startIdx + 1 until stepIdx) {
+                                    val st = script.steps[k]
+                                    if (st.kind != StepKind.Field) continue
+                                    val base = VaultRepository.splitOrdinal(st.fieldType).first
+                                    bases.add(base)
+                                    if (st.fieldType == "choice" && st.dataKey.isNotBlank()) { pools.add(VaultRepository.normalizeFieldKey(st.dataKey)); continue }
+                                    if (st.customValue.isNotBlank() || slotOf[k].isBlank() || CONFIRM_OF.containsKey(base) || base.endsWith("checkbox")) continue
+                                    if (!DYNAMIC_FIELDS.contains(base)) continue
+                                    val ordN = VaultRepository.splitOrdinal(slotOf[k]).second
+                                    pools.add(if (base == "dobyear" || base == "dobmonth" || base == "dobday") "dob" + (if (ordN > 1) ordN.toString() else "") else slotOf[k])
+                                }
+                                for (b in bases) filledByBase.remove(b)
+                                if (pools.isNotEmpty()) {
+                                    VaultRepository.markProfileUsed(activeProfile)
+                                    val loopGroups = config.groupNames.filter { gn ->
+                                        VaultRepository.getGroup(gn)?.let { g -> g.entries.any { !it.used && it.value.isNotBlank() && VaultRepository.effectiveType(it, g.name) in pools } } == true
+                                    }
+                                    val next = if (loopGroups.isEmpty()) null else VaultRepository.acquireMergedProfile(loopGroups, config.mode, pools.associateWith { 1 })
+                                    if (next == null) {
+                                        updateStatus("Loop stopped: not enough data for round ${done + 1}.")
+                                        _dataExhaustedState.postValue(true)
+                                        updateState(AutomationState.WAITING_DATA_EXHAUSTED)
+                                        return
+                                    }
+                                    activeProfile = ActiveAutomationProfile(next.consumed, activeProfile.fields + next.fields, activeProfile.lists + next.lists)
+                                }
                                 loopJumpTo = startIdx + 1
                             } else {
                                 loopPass.remove(start.id)
