@@ -908,8 +908,14 @@
     // a search box inside the list: type the wanted value to filter it
     var boxes = deepAll("input").filter(function (x) {
       var t = lower(x.type || "text");
-      return visible(x) && (t === "search" || t === "text" || t === "") && notTrigger(x) && x !== trigger &&
-        /search|country|find|filter|code/.test(lower((x.placeholder || "") + " " + (x.getAttribute("aria-label") || "") + " " + (x.name || "")));
+      if (!(visible(x) && (t === "search" || t === "text" || t === "") && notTrigger(x) && x !== trigger)) return false;
+      var hay = lower((x.placeholder || "") + " " + (x.getAttribute("aria-label") || "") + " " + (x.name || ""));
+      // "Email/Phone (without country code)" is the page's own phone box, not the list's search box: never type the code into it
+      hay = hay.replace(/\(?\b(?:without|excluding|exclude|no)\s+(?:the\s+)?(?:country|area|dial(?:l?ing)?)\s*(?:calling\s*)?(?:code|prefix)\)?/g, " ");
+      if (/e-?mail|phone|mobile|\bnumber\b|password|\bname\b/.test(hay) && !/search|find|filter/.test(hay)) return false;
+      if (x.value && !/search|find|filter/.test(hay)) return false;
+      if (g.__ddgRoot && !within(g.__ddgRoot, x) && !/search|find|filter/.test(hay)) return false;
+      return /search|country|find|filter|code/.test(hay);
     });
     if (boxes.length) {
       var box = boxes[0], q = p.fieldType === "countrycode" ? String(p.wanted).replace(/\D/g, "") : String(p.wanted);
@@ -1767,10 +1773,18 @@
         if (shaped) value = shaped;
       }
 
-      setValue(""); dispatch(el, "input");
+      // a phone box that already shows the picked dial code ("+258"): type the number AFTER it, never over it (else the first digits of
+      // the number are read as the country code: +82 693 4710)
+      var keepPrefix = "";
+      if (/^(phone|confirmphone|emailmobile)\d*$/.test(lower(p.fieldType || "")) && !isDob && !/^\s*\+/.test(wanted)) {
+        var mp = /^\s*(\+\s?\d{1,4})\s*$/.exec(String(el.value || ""));
+        if (mp) keepPrefix = mp[1].replace(/\s+/g, "");
+      }
+      if (keepPrefix) { value = keepPrefix + value; setValue(keepPrefix); } else setValue("");
+      dispatch(el, "input");
       if (p.humanize && type !== "date" && type !== "datetime-local" && type !== "month") {
-        var cur = "";
-        for (var i = 0; i < value.length; i++) { cur += value[i]; setValue(cur); dispatch(el, "input"); await sleep(50 + Math.random() * 80); }
+        var cur = keepPrefix;
+        for (var i = keepPrefix.length; i < value.length; i++) { cur += value[i]; setValue(cur); dispatch(el, "input"); await sleep(50 + Math.random() * 80); }
       } else { setValue(value); dispatch(el, "input"); }
       dispatch(el, "change");
       if (isDob) {
