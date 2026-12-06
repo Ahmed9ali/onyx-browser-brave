@@ -1678,6 +1678,19 @@
     } catch (_) {}
   }
   // ------------------------------------------------------------------ fill
+  // the flag / "+91" control in the same row as [box]
+  function dialTriggerNear(box) {
+    var re = /^(?:[A-Za-z]{2,3}\s?)?\(?\+\s?\d{1,4}\)?$/;
+    for (var q = box.parentElement, d = 0; q && d < 5; d++, q = q.parentElement) {
+      var c = q.querySelectorAll("button,[role=button],[role=combobox],div,span,a");
+      for (var i = 0; i < c.length && i < 200; i++) {
+        var x = c[i]; if (x === box || x.contains(box) || x.querySelector("input")) continue;
+        var t = (x.innerText || x.textContent || "").replace(/[\u25B2-\u25BF\u2304\u02C5]/g, "").replace(/\s+/g, " ").trim();
+        if (t && t.length <= 12 && re.test(t) && visible(x)) return x;
+      }
+    }
+    return null;
+  }
   async function fill(p) {
     var started = Date.now(), el = null;
     while (Date.now() - started < ELEMENT_WAIT_MS && !el) { el = findElement(p); if (!el) await sleep(250); }
@@ -1700,6 +1713,15 @@
       // nothing: open the control (mouse-down) and pick the option.
       var cb = comboHost(el);
       if (cb) { el = cb; await ensureEnabled(el); return J(await chooseCustom(el, p)); }
+      // A country-code step that landed on the phone / e-mail box itself (the page swapped its layout after typing: Binance shows the
+      // "+91" picker NEXT to the number): never type the code into the number, find the picker beside it and use that.
+      if (p.fieldType === "countrycode" && (tag === "input" || tag === "textarea") && !el.readOnly &&
+          !/^\s*\+?\s*\d{1,4}\s*$/.test(String(el.value || ""))) {
+        var trig = null; try { trig = findDialTrigger(); } catch (_) {}
+        if (!trig) { try { trig = dialTriggerNear(el); } catch (_) {} }
+        if (trig && trig !== el) { el = trig; await ensureEnabled(el); return J(await chooseCustom(el, p)); }
+        return J({ ok: false, err: "country-code picker not visible (the phone box is not split yet)" });
+      }
       var isNative = tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable;
       // a date field that is a button ("Pick a date") opening a calendar
       if (/^dob/.test(p.fieldType || "") && !isNative && !datePart(p)) return J(await fillDateViaPopup(el, p));

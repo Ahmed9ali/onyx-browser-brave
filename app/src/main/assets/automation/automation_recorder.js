@@ -468,7 +468,10 @@
   }
   function nearPhoneInput(el) {
     let cur = el.parentElement;
+    const dialText = dialOnly((el.innerText || el.textContent || "").trim());
     for (let d = 0; cur && d < 4; d++, cur = cur.parentElement) {
+      // a trigger that shows just "+91" is a code picker whenever ANY ordinary box sits beside it (Binance: the box has no phone attributes)
+      if (dialText && cur.querySelector("input:not([type='hidden']):not([type='checkbox']):not([type='radio']):not([type='password'])")) return true;
       if (cur.querySelector("input[type='tel'],input[autocomplete^='tel'],input[name*='phone' i],input[name*='mobile' i],input[placeholder*='phone' i],input[placeholder*='mobile' i]")) return true;
     }
     return false;
@@ -499,7 +502,12 @@
     const hasPhoneSibling = !!(el.parentElement && el.parentElement.querySelector("input[type='tel'],input[autocomplete^='tel'],input[name*='phone' i]"));
     const isTextInput = tag === "input" || tag === "textarea";
     // a (read-only) box that only holds a dial code: "+91"
-    if (isTextInput && type !== "password" && /^\+\s?\d{1,4}$/.test(String(el.value || "").trim())) return "countryCode";
+    if (isTextInput && type !== "password" && /^\+\s?\d{1,4}$/.test(String(el.value || "").trim())) {
+      // "+7" pre-filled in the real phone box (placeholder "+7 000 000 00 00", type=tel, label "Phone") is the number, not a code picker
+      const ph = String(el.getAttribute("placeholder") || "");
+      const phoneBox = type === "tel" || /\d[\d\s()\-]{6,}/.test(ph) || /\b(phone|mobile|tel|number)\b/i.test(own + " " + ph);
+      if (!phoneBox || el.readOnly) return "countryCode";
+    }
     if (!isTextInput && role === "combobox" && dialOnly(ownText) && (/\b(phone|mobile|tel)\b/.test(context + " " + own) || hasPhoneSibling)) return "countryCode";
     if (!isTextInput && dialOnly(ownText) && nearPhoneInput(el)) return "countryCode";
     if (tag === "select" && selectIsDial(el)) return "countryCode";
@@ -511,6 +519,17 @@
       const ownW = (" " + own + " ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\-.]+/g, " ").toLowerCase();
       if ((type === "email" || /\be\s?mail\b/.test(ownW)) && !/\bpassword\b/.test(ownW) &&
           /\b(confirm(?:ation)?|re\s?type|re\s?enter|repeat|verify|again)\b/.test(ownW)) return "confirmEmail";
+    }
+    {
+      // autocomplete="username" (Binance, Google...) holds an e-mail / phone: the visible label decides, never "full name"
+      const lab0 = (() => { try { return getLabel(el) || ""; } catch (_) { return ""; } })();
+      const lw = (lab0 + " " + (el.getAttribute("placeholder") || "") + " " + (el.getAttribute("aria-label") || "")).toLowerCase();
+      if (isTextInput && /\be-?mail\b/.test(lw) && /\b(phone|mobile|tel|number)\b/.test(lw)) return "emailMobile";
+      if (isTextInput && ac.includes("username") && !/\b(first|last|full|given|family|sur)\s*name\b/.test(lw)) {
+        if (/\be-?mail\b/.test(lw)) return "email";
+        if (/\b(phone|mobile|tel)\b/.test(lw)) return "phone";
+        return "username";
+      }
     }
     if (ac) {
       if (ac.includes("email")) return "email";
