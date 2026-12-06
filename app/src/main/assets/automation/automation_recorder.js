@@ -444,6 +444,28 @@
     if (names >= Math.max(4, texts.length * 0.4)) return "country";
     return "";
   }
+  // v34: is [el] a row of the list that [opener] opened? (inside an option / menu item / list box that is on screen, or inside
+  // the rectangle those rows cover). A button elsewhere on the page ("Continue", "Start now") is never part of the list.
+  function inOpenList(opener, el) {
+    try {
+      if (!opener || !el || opener.contains(el)) return false;
+      for (let q = el, d = 0; q && d < 5 && q !== document.body; d++, q = q.parentElement) {
+        const role = (q.getAttribute("role") || "").toLowerCase();
+        if (/^(option|menuitem|menuitemradio|listbox|menu|treeitem)$/.test(role) || q.tagName === "LI") return true;
+        if (typeof q.className === "string" && /(^|[\s_-])(option|dropdown-item|menu-item|list-item|country-item|select__option|result-item)([\s_-]|$)/i.test(q.className)) return true;
+      }
+      const ar = el.getBoundingClientRect();
+      const cx = ar.left + ar.width / 2, cy = ar.top + ar.height / 2;
+      const rows = document.querySelectorAll("[role=option],[role=menuitem],li");
+      let l = 1e9, t = 1e9, r = -1, b = -1, n = 0;
+      for (let i = 0; i < rows.length && i < 800; i++) {
+        const x = rows[i]; if (opener.contains(x)) continue;
+        const rr = x.getBoundingClientRect(); if (rr.width < 30 || rr.height < 12 || rr.bottom < 0 || rr.top > window.innerHeight) continue;
+        l = Math.min(l, rr.left); t = Math.min(t, rr.top); r = Math.max(r, rr.right); b = Math.max(b, rr.bottom); n++;
+      }
+      return n >= 3 && cx >= l - 4 && cx <= r + 4 && cy >= t - 4 && cy <= b + 4;
+    } catch (_) { return false; }
+  }
   function nearPhoneInput(el) {
     let cur = el.parentElement;
     for (let d = 0; cur && d < 4; d++, cur = cur.parentElement) {
@@ -476,6 +498,8 @@
     if (dpart === "year") return "dobYear";
     const hasPhoneSibling = !!(el.parentElement && el.parentElement.querySelector("input[type='tel'],input[autocomplete^='tel'],input[name*='phone' i]"));
     const isTextInput = tag === "input" || tag === "textarea";
+    // a (read-only) box that only holds a dial code: "+91"
+    if (isTextInput && type !== "password" && /^\+\s?\d{1,4}$/.test(String(el.value || "").trim())) return "countryCode";
     if (!isTextInput && role === "combobox" && dialOnly(ownText) && (/\b(phone|mobile|tel)\b/.test(context + " " + own) || hasPhoneSibling)) return "countryCode";
     if (!isTextInput && dialOnly(ownText) && nearPhoneInput(el)) return "countryCode";
     if (tag === "select" && selectIsDial(el)) return "countryCode";
@@ -508,6 +532,8 @@
       // Leave those UNASSIGNED so the person names them, instead of calling them password / password 2.
       if (!/\b(password|passcode|passwd|pwd|pass\s*word)\b/.test(own) && ac.indexOf("password") === -1 &&
           /\b(card|account|acct|ssn|social\s*security|security\s*code|cvv|cvc|cid|pin|iban|routing|passport|licen[cs]e|tax\s*id|national\s*id|id\s*number|member(?:ship)?|policy|digits|answer)\b/.test(own)) return "unknown";
+      // "Confirm password" / "Re-enter password" / "Repeat password": the box that repeats the one above it
+      if (/\b(confirm|re-?\s?enter|re-?\s?type|repeat|verify|again)\b/.test(own + " " + context)) return "confirmPassword";
       return "password";
     }
     if (type === "date") return "dob";
@@ -1246,14 +1272,13 @@
       // v31: a custom (non-native) drop-down with no data type of its own ("Expertise": Beginner / Intermediate / Expert)
       let customChoice = false;
       if (!wheel && !isChoice && tag !== "select" && !isTextField(actual) && !dialTrigger && (inferredType === "text" || inferredType === "unknown" || inferredType === "") &&
-          (role === "combobox" || actual.hasAttribute("aria-haspopup") || isCustomSelectLike(actual) || actual.hasAttribute("aria-expanded"))) {
+          (role === "combobox" || /^(listbox|true)$/i.test(actual.getAttribute("aria-haspopup") || "") || isCustomSelectLike(actual)) &&
+          !/\b(menu|navigation|nav|toggle|hamburger|more|options?\s*menu|account)\b/i.test((actual.getAttribute("aria-label") || "") + " " + (actual.getAttribute("class") || "")) && actual.getAttribute("aria-haspopup") !== "menu") {
         isChoice = true; customChoice = true;
       }
       // a row of the list that choice just opened is the answer, not a new step
       if (!wheel && !isChoice && lastChoiceEl && lastChoiceEl !== actual && now - lastChoiceAt < 20000 && tag !== "input" && tag !== "select" && !isTextField(actual)) {
-        let belowC = false;
-        try { const pr = lastChoiceEl.getBoundingClientRect(), ar = actual.getBoundingClientRect(); belowC = ar.top >= pr.top - 4 && ar.top - pr.bottom < 700; } catch (_) {}
-        if (insidePopup(actual) || belowC) { ignore("IGNORED (" + src + "): an option of the list just opened", actual); return; }
+        if (inOpenList(lastChoiceEl, actual)) { ignore("IGNORED (" + src + "): an option of the list just opened", actual); return; }
       }
       if (isChoice) { lastChoiceEl = actual; lastChoiceAt = now; }
       if (isChoice) inferredType = "choice";
@@ -1269,9 +1294,7 @@
         if (lastPickerEl === actual && now - lastPickerAt < 20000) { ignore("IGNORED (" + src + "): same picker tapped again", actual); return; }
         // a row of the list this picker just opened (same kind of field again, inside the list or right under the picker): the choice, not a new field
         if (lastPickerEl && lastPickerEl !== actual && lastPickerType === inferredType && now - lastPickerAt < 20000 && tag !== "input" && tag !== "select" && role !== "combobox" && !actual.hasAttribute("aria-haspopup")) {
-          let below = false;
-          try { const pr = lastPickerEl.getBoundingClientRect(), ar = actual.getBoundingClientRect(); below = ar.top >= pr.top - 4 && ar.top - pr.bottom < 700; } catch (_) {}
-          if (insidePopup(actual) || below) {
+          if (inOpenList(lastPickerEl, actual)) {
             lastPickedText = (actual.innerText || actual.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
             ignore("IGNORED (" + src + "): an option of the list just opened", actual); return;
           }

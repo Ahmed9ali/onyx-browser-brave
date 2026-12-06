@@ -372,6 +372,75 @@
     return null;
   }
 
+  // ------------------------------------------------------------------ country names in any language
+  // "Turkey" = "Türkiye" = "Turquie" = "Турция"; "USA" = "United States" = "Estados Unidos". The browser itself knows every
+  // country's name in every language (Intl.DisplayNames): build a name -> ISO code index once and compare CODES, not spellings.
+  var CTRY_EXTRA = {
+    "usa": "US", "us": "US", "u s a": "US", "u s": "US", "america": "US", "united states of america": "US", "united states": "US",
+    "uk": "GB", "u k": "GB", "great britain": "GB", "britain": "GB", "england": "GB", "united kingdom": "GB",
+    "uae": "AE", "emirates": "AE", "korea": "KR", "south korea": "KR", "republic of korea": "KR", "korea republic of": "KR",
+    "north korea": "KP", "russia": "RU", "russian federation": "RU", "czech republic": "CZ", "czechia": "CZ",
+    "ivory coast": "CI", "cote d ivoire": "CI", "burma": "MM", "myanmar": "MM", "swaziland": "SZ", "eswatini": "SZ",
+    "macedonia": "MK", "north macedonia": "MK", "vietnam": "VN", "viet nam": "VN", "turkey": "TR", "turkiye": "TR",
+    "holland": "NL", "netherlands": "NL", "macau": "MO", "macao": "MO", "palestine": "PS", "taiwan": "TW", "iran": "IR",
+    "syria": "SY", "laos": "LA", "moldova": "MD", "tanzania": "TZ", "bolivia": "BO", "venezuela": "VE", "brunei": "BN",
+    "cape verde": "CV", "east timor": "TL", "timor leste": "TL", "vatican": "VA", "vatican city": "VA", "hong kong": "HK",
+    "drc": "CD", "dr congo": "CD", "democratic republic of the congo": "CD", "republic of the congo": "CG", "congo brazzaville": "CG",
+    "falkland islands": "FK", "micronesia": "FM", "saint kitts and nevis": "KN", "st kitts and nevis": "KN", "ireland": "IE",
+    "bosnia": "BA", "bosnia and herzegovina": "BA", "trinidad": "TT", "uk and northern ireland": "GB", "brasil": "BR", "deutschland": "DE",
+    "espana": "ES", "italia": "IT", "nederland": "NL", "osterreich": "AT", "schweiz": "CH", "suisse": "CH", "svizzera": "CH"
+  };
+  function cnorm(s) {
+    s = String(s || "");
+    try { s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); } catch (_) {}
+    s = s.toLowerCase().replace(/&/g, " and ").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+    return s;
+  }
+  function regionIndex() {
+    if (g.__ddgRegionIdx) return g.__ddgRegionIdx;
+    var idx = {}, locs = [], seen = {};
+    function addLoc(l) { if (l && !seen[l]) { seen[l] = 1; locs.push(l); } }
+    addLoc("en");
+    try { addLoc(document.documentElement.lang); } catch (_) {}
+    try { (navigator.languages || []).forEach(addLoc); } catch (_) {}
+    ["es", "fr", "de", "it", "pt", "ru", "tr", "ar", "zh", "ja", "ko", "hi", "id", "nl", "pl", "vi", "th", "uk", "fa", "he", "sv", "cs", "el", "ro", "hu", "ms", "bn", "ur"].forEach(addLoc);
+    var A = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    locs.forEach(function (loc) {
+      var dn = null;
+      try { dn = new Intl.DisplayNames([loc], { type: "region", fallback: "none" }); } catch (_) { return; }
+      for (var i = 0; i < 26; i++) for (var j = 0; j < 26; j++) {
+        var code = A.charAt(i) + A.charAt(j), nm;
+        try { nm = dn.of(code); } catch (_) { nm = null; }
+        if (!nm || nm === code) continue;
+        var k = cnorm(nm); if (k && !idx[k]) idx[k] = code;
+        idx["#" + code] = 1;
+      }
+    });
+    Object.keys(CTRY_EXTRA).forEach(function (k) { idx[k] = CTRY_EXTRA[k]; });
+    g.__ddgRegionIdx = idx;
+    return idx;
+  }
+  var _ctryCache = {};
+  // ISO code of a country written in any language ("" when the text is not a country name)
+  function countryOf(txt) {
+    var raw = String(txt || "");
+    if (_ctryCache.hasOwnProperty(raw)) return _ctryCache[raw];
+    var idx = regionIndex(), out = "";
+    var flagless = raw.replace(/[\uD83C][\uDDE6-\uDDFF]/g, " ");
+    var vars = [flagless, flagless.replace(/\([^)]*\)/g, " "), flagless.replace(/\+\s*\d+/g, " ")];
+    var m = flagless.match(/\(([^)]+)\)/g); if (m) m.forEach(function (x) { vars.push(x.slice(1, -1)); });
+    vars.push(flagless.replace(/\([^)]*\)/g, " ").replace(/\+\s*\d+/g, " "));
+    flagless.split(/\s[-\u2013\u2014\/|]\s/).forEach(function (x) { vars.push(x); });
+    for (var i = 0; i < vars.length && !out; i++) {
+      var k = cnorm(vars[i]); if (!k) continue;
+      if (idx[k]) out = idx[k];
+      else if (/^[a-z]{2}$/.test(k) && idx["#" + k.toUpperCase()]) out = k.toUpperCase();
+    }
+    _ctryCache[raw] = out;
+    return out;
+  }
+  function sameCountry(a, b) { var x = countryOf(a); return !!x && x === countryOf(b); }
+
   // ------------------------------------------------------------------ comparing what the page shows with what we wanted
   // For masked inputs: "(987) 654-3210" is the same number as "9876543210".
   function sameEntered(actual, wanted) {
@@ -386,6 +455,7 @@
     if (!c || !w) return false;
     if (p.fieldType === "countrycode") { var wd = w.replace(/\D/g, ""); return !!wd && (codeOf(c) === wd || numbersOf(c).indexOf(wd) >= 0 && numbersOf(c).length <= 2); }
     if (c === w) return true;
+    if (p.fieldType === "country" && sameCountry(cur, p.wanted)) return true;
     return !!loose && (c.indexOf(w) >= 0 || (c.length >= 3 && w.indexOf(c) >= 0));
   }
 
@@ -435,9 +505,11 @@
     }
     if (!target) return -1;
     var wd = target.replace(/\D/g, "");
+    var wcc = (p.fieldType === "country" || (p.fieldType === "countrycode" && !wd)) ? countryOf(p.wanted) : "";
     for (var i = 0; i < strs.length; i++) {
       var s = strs[i], t = -1;
       if (s === target) t = 0;
+      else if (wcc && countryOf(s) === wcc) t = 1;
       else if (p.fieldType === "countrycode" && wd && codeOf(s) === wd) t = 1;
       else if (s.indexOf(target) === 0) t = 1;
       else if (s.indexOf(target) >= 0) t = 2;
@@ -509,6 +581,10 @@
     if (dp) return (datePartMatches(label, dp) || (val && datePartMatches(val, dp))) ? 0 : -1;
     if (!target) return -1;
     if (label === target || val === target) return 0;
+    if (p.fieldType === "country" || (p.fieldType === "countrycode" && !target.replace(/\D/g, ""))) {
+      var wcc2 = countryOf(p.wanted);
+      if (wcc2 && (countryOf(text(el)) === wcc2 || (val && countryOf(val) === wcc2))) return 1;
+    }
     if (p.fieldType === "countrycode") {
       var want = target.replace(/\D/g, "");
       // a country NAME stored in the code pool ("malaysia"): match the row by its name
@@ -1898,6 +1974,10 @@
     if (kind === "fill") return await fill(params);
     if (kind === "click") return await click(params);
     if (kind === "verify") return await verify();
+    if (kind === "peek") {
+      var pe = null; try { pe = findElement(params); } catch (_) {}
+      return J({ ok: !!pe, value: pe ? String(pe.value != null && pe.value !== "" ? pe.value : (pe.isContentEditable ? pe.textContent : "")) : "" });
+    }
     if (kind === "pick") return await pick(params);
     return J({ ok: false, err: "unknown executor call " + kind });
   }

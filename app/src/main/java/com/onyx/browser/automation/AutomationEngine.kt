@@ -713,6 +713,21 @@ object AutomationEngine {
         }
     }
 
+    private val PICKER_BASES = setOf("country", "countrycode", "currency", "state", "choice", "dob", "dobyear", "dobmonth", "dobday")
+
+    /** Looks at the text boxes typed earlier this pass; one that the page emptied meanwhile gets its value again. */
+    private suspend fun refillWiped(webView: WebView, steps: List<RecordedStep>, typed: List<Pair<Int, String>>, humanize: Boolean) {
+        delay(450)
+        for ((i, v) in typed.takeLast(3)) {
+            val ps = steps.getOrNull(i) ?: continue
+            val cur = execStep(webView, "peek", fillParams(ps, v, false), frameHostOf(ps))
+            if (cur.optBoolean("ok", false) && cur.optString("value").isBlank()) {
+                Log.d(TAG, "step ${i + 1} (${ps.displayLabel}) was emptied by the page, typing it again")
+                runFieldStep(webView, ps, v, humanize)
+            }
+        }
+    }
+
     private suspend fun runFieldStep(webView: WebView, step: RecordedStep, value: String, humanize: Boolean): JSONObject {
         val host = frameHostOf(step)
         var verifyHost = host
@@ -850,6 +865,7 @@ object AutomationEngine {
             var stepIdx = 0
             var segmentStart = 0       // first step since the last navigation: replayed if the page reloads under us
             var reloadRecoveries = 0
+            val typedText = ArrayList<Pair<Int, String>>()   // text boxes typed this pass (a country pick may wipe them)
             val loopPass = HashMap<String, Int>()   // loop step id -> passes of its block already done this cycle
             var loopJumpTo = -1
 
@@ -900,6 +916,8 @@ object AutomationEngine {
                             lastError = res.optString("err").ifBlank { "no result from page (timeout)" }
                             Log.e(TAG, "Field step failed: $lastError")
                         } else if (valToFill.isNotBlank()) {
+                            if ((step.tag.equals("input", true) || step.tag.equals("textarea", true)) &&
+                                VaultRepository.splitOrdinal(step.fieldType).first !in PICKER_BASES) typedText.add(stepIdx to valToFill)
                             recentFilled.add(valToFill)
                             filledByBase.getOrPut(VaultRepository.splitOrdinal(step.fieldType).first) { ArrayList() }.add(valToFill)
                         }
@@ -911,6 +929,10 @@ object AutomationEngine {
                         if (dupOfPrevious) {
                             Log.w(TAG, "Step ${stepIdx + 1} (${step.fieldType}) not on the page: duplicate of the previous pick, skipped")
                             lastError = ""
+                        }
+                        // choosing a country code often clears the phone box next to it (Binance): type it again
+                        if (ok && VaultRepository.splitOrdinal(step.fieldType).first in PICKER_BASES && typedText.isNotEmpty()) {
+                            refillWiped(webView, script.steps, typedText, config.humanize)
                         }
                         ok || dupOfPrevious
                     }
@@ -1771,12 +1793,21 @@ object AutomationEngine {
             }
             lastRecordedAt = now
 
-            val plainType = when {
+            val basePlain = when {
                 stepKind != StepKind.Field -> ""
                 learnedType != null -> learnedType
                 looksLike.lowercase() in PASS_THROUGH_TYPES -> looksLike.lowercase()
                 else -> FieldTypeMapper.normalizeLooksLike(looksLike)
             }
+            // The box that repeats the e-mail / phone / password right above it is a CONFIRM box ("Confirm Password"), not "password 2".
+            // A real second e-mail / password of the page (its own pair) is still "email 2".
+            val plainType = if (basePlain == "email" || basePlain == "phone" || basePlain == "password") {
+                val prev = hudRecordedSteps.lastOrNull()?.takeIf { it.kind == StepKind.Field }
+                val prevSame = prev != null && VaultRepository.splitOrdinal(prev.fieldType).first == basePlain
+                val words = listOf(obj.optString("displayLabel"), obj.optString("placeholder"), obj.optString("ariaLabel"), name).joinToString(" ")
+                val saysConfirm = Regex("(confirm|re-?\\s?enter|re-?\\s?type|repeat|verify|again)", RegexOption.IGNORE_CASE).containsMatchIn(words)
+                if (saysConfirm || prevSame) "confirm$basePlain" else basePlain
+            } else basePlain
             // A second field of the same type on this page becomes "dob2", "email2"...: it has its own data pool.
             val sameBefore = if (plainType.isBlank()) 0 else hudRecordedSteps.count {
                 it.kind == StepKind.Field && VaultRepository.splitOrdinal(it.fieldType).first == VaultRepository.splitOrdinal(plainType).first
