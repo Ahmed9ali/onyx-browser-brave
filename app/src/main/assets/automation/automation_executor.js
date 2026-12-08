@@ -1684,6 +1684,37 @@
     } catch (_) {}
   }
   // ------------------------------------------------------------------ fill
+  // ---- a year / country list with its own search box (FydeOS "Birth year"): type to filter, then TAP the row ----
+  function searchLike(el) {
+    try {
+      if (!el || lower(el.tagName) !== "input" || el.readOnly) return false;
+      var hay = lower((el.placeholder || "") + " " + (el.getAttribute("aria-label") || "") + " " + (el.name || "") + " " + (el.type || ""));
+      hay = hay.replace(/\(?\b(?:without|excluding)\b[^)]*\)?/g, " ");
+      if (/search|filter|find/.test(hay)) return true;
+      if (lower(el.getAttribute("role") || "") === "combobox" || /list|both/.test(lower(el.getAttribute("aria-autocomplete") || ""))) return true;
+      return false;
+    } catch (_) { return false; }
+  }
+  function searchBoxNear(el) {
+    for (var q = el && el.parentElement, d = 0; q && d < 7; d++, q = q.parentElement) {
+      var c = q.querySelectorAll("input");
+      for (var i = 0; i < c.length && i < 20; i++) if (c[i] !== el && visible(c[i]) && searchLike(c[i])) return c[i];
+    }
+    return null;
+  }
+  async function typeAndPick(sb, p) {
+    var win = sb.ownerDocument.defaultView, desc = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value");
+    var q = String(p.wanted == null ? "" : p.wanted);
+    if (/^dob/.test(p.fieldType || "") && datePart(p)) q = String(datePart(p).n);
+    try { sb.focus(); } catch (_) {}
+    desc.set.call(sb, ""); dispatch(sb, "input");
+    desc.set.call(sb, q); dispatch(sb, "input"); dispatch(sb, "change");
+    await sleep(450);
+    var fo = await findInOpenList(p, sb);
+    if (!fo) { await sleep(700); fo = await findInOpenList(p, sb); }
+    if (!fo) return null;
+    return await clickOption(fo, sb, p);
+  }
   // the flag / "+91" control in the same row as [box]
   function dialTriggerNear(box) {
     var re = /^(?:[A-Za-z]{2,3}\s?)?\(?\+\s?\d{1,4}\)?$/;
@@ -1714,7 +1745,17 @@
         var wantTick = !/^(false|0|no|off|untick|uncheck)$/i.test(wanted.trim()) || lower(el.type) === "radio";
         return J(await setChecked(el, wantTick, p));
       }
-      if (datePart(p) && !el.isContentEditable && isWheelColumn(el, p)) return J(await chooseWheel(el, p));
+      if (datePart(p) && !el.isContentEditable && isWheelColumn(el, p)) {
+        // the "wheel" is really a long list with a search box above it: filter it and tap the row
+        var sbw = searchBoxNear(el), rw = null;
+        if (sbw) { try { rw = await typeAndPick(sbw, p); } catch (_) {} if (rw) return J(rw); }
+        var wr = await chooseWheel(el, p);
+        if (wr && wr.ok === false && !wr.swipe && !wr.native && !wr.stage && /would not move|stuck/i.test(String(wr.err || ""))) {
+          // the list would not turn: scroll it with the list machinery and tap the row
+          var yp = Object.assign({}, p); try { var fo2 = await findInOpenList(yp, null); if (fo2) return J(await clickOption(fo2, null, yp)); } catch (_) {}
+        }
+        return J(wr);
+      }
       // react-select style box: the recorded element is the tiny / read-only <input> inside the control. Typing into it does
       // nothing: open the control (mouse-down) and pick the option.
       var cb = comboHost(el);
@@ -1787,6 +1828,12 @@
         for (var i = keepPrefix.length; i < value.length; i++) { cur += value[i]; setValue(cur); dispatch(el, "input"); await sleep(50 + Math.random() * 80); }
       } else { setValue(value); dispatch(el, "input"); }
       dispatch(el, "change");
+      if (/^(dobyear|dobmonth|dobday|country|countrycode|currency|state)\d*$/.test(lower(p.fieldType || "")) && searchLike(el)) {
+        await sleep(400);
+        var fo3 = null; try { fo3 = await findInOpenList(p, el); } catch (_) {}
+        if (!fo3) { await sleep(700); try { fo3 = await findInOpenList(p, el); } catch (_) {} }
+        if (fo3) return J(await clickOption(fo3, el, p));
+      }
       if (isDob) {
         // A calendar pop-up that opened on focus (react-datepicker, jQuery UI...): close it with Escape, never Enter
         // (Enter makes the calendar re-select its highlighted day, today, and the typed date is lost).

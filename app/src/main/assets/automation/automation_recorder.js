@@ -92,6 +92,7 @@
 
   let lastTarget = null;
   let lastPickerEl = null, lastPickerAt = 0, lastPickerType = "", lastPickedText = "";
+  let lastTextCap = null;   // v35: the last text box recorded (a year list's search box)
   let lastChoiceEl = null, lastChoiceAt = 0;   // v31: custom drop-down recorded as a "choice" step
   let lastWheelCol = null, lastWheelAt = 0;
   const wheelSeen = new WeakMap();   // column -> time it was recorded
@@ -1270,6 +1271,25 @@
       const role = (actual.getAttribute("role") || "").toLowerCase();
       const semanticField = FIELD_ROLES.indexOf(role) !== -1 ||
         actual.matches("[aria-haspopup='listbox'],[aria-autocomplete],[data-datepicker],[data-date-picker],[data-type='fydeos_select'],.choose_value,#selectedCountry,.hwid-selectedCountryName,[id*='selectedCountry'],[class*='date-picker'],[class*='datepicker'],[class*='MuiSelect'],[class*='ant-select'],[class*='react-select']") || isCustomSelectLike(actual);
+      // A long list of years with a SEARCH box on top (FydeOS "Birth year"): the box already recorded is the field; the row tapped is its
+      // answer, not a "date wheel". Turn that box into the Birth Year field and record no second step.
+      if (wheel && lastTextCap && now - lastTextCap.t < 90000 && lastTextCap.el && lastTextCap.el.isConnected) {
+        try {
+          const sb = lastTextCap.el;
+          const hay = ((sb.getAttribute("placeholder") || "") + " " + (sb.getAttribute("aria-label") || "") + " " + (sb.name || "") + " " + (sb.type || "")).toLowerCase();
+          let samePopup = false;
+          for (let q = sb.parentElement, d = 0; q && d < 8 && q !== document.body; d++, q = q.parentElement) if (q.contains(actual)) { samePopup = true; break; }
+          if ((/search|filter|find/.test(hay) || sb.getAttribute("role") === "combobox") && samePopup) {
+            const t = wheel.type === "dobYear" || wheel.type === "dobMonth" || wheel.type === "dobDay" ? wheel.type : "dobYear";
+            const upd = { kind: "Update", op: "retype", fieldType: t, cssSelector: lastTextCap.css, xpath: lastTextCap.xpath, frameHost: lastTextCap.frameHost, frameDepth: lastTextCap.frameDepth, seq: ++S.seq };
+            S.pending.set(upd.seq, { el: sb, label: "retype " + t });
+            sendToBridge(upd, sb);
+            lastTextCap = null;
+            ignore("IGNORED (" + src + "): a row of the list that belongs to the search box above it", actual);
+            return;
+          }
+        } catch (_) {}
+      }
       if (wheel) {
         if ((lastWheelCol === actual && now - lastWheelAt < 30000) || (wheelSeen.get(actual) && now - wheelSeen.get(actual) < 120000)) { ignore("IGNORED (" + src + "): same wheel tapped again", actual); return; }
         lastWheelCol = actual; lastWheelAt = now; wheelSeen.set(actual, now);
@@ -1412,6 +1432,7 @@
       S.pending.set(payload.seq, { el: actual, label: payload.displayLabel || tag });
       if (S.pending.size > 30) S.pending.delete(S.pending.keys().next().value);
       sendToBridge(payload, actual);
+      if (isTextField(actual)) lastTextCap = { el: actual, t: Date.now(), css: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth };
 
       // v33: a tap on a plain button / box that then opens a list of countries or dial codes (Bybit "Location", eBay flag) was
       // the COUNTRY / COUNTRY CODE picker: turn the step into that field, and ignore the rows tapped inside the list

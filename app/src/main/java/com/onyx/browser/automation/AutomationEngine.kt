@@ -1729,7 +1729,7 @@ object AutomationEngine {
                 val css = sanitizeString(obj.optString("cssSelector", ""), 500)
                 val key = if (fh.isNotBlank()) "$FRAME_PREFIX$fh$FRAME_SUFFIX$css" else css
                 val t = FieldTypeMapper.normalizeLooksLike(sanitizeString(obj.optString("fieldType", ""), 50))
-                val target = hudRecordedSteps.lastOrNull { it.kind == StepKind.ClickNext && it.cssSelector == key }
+                val target = hudRecordedSteps.lastOrNull { (it.kind == StepKind.ClickNext || it.kind == StepKind.Field) && it.cssSelector == key }
                 if (target == null || t.isBlank()) { ackRecorder(seq, false, "no step to retype"); return }
                 val sameBefore = hudRecordedSteps.count {
                     it.id != target.id && it.kind == StepKind.Field && VaultRepository.splitOrdinal(it.fieldType).first == VaultRepository.splitOrdinal(t).first

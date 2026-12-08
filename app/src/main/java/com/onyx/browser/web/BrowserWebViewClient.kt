@@ -68,8 +68,8 @@ open class BrowserWebViewClient(
     @Volatile
     private var isMainFrameDocumentLoaded: Boolean = false
 
-    private fun checkAndBreakRedirectLoop(view: WebView?, url: String): Boolean =
-        externalNavigationHandler.checkAndBreakRedirectLoop(view, url)
+    private fun checkAndBreakRedirectLoop(view: WebView?, url: String, fromPageStart: Boolean = false): Boolean =
+        externalNavigationHandler.checkAndBreakRedirectLoop(view, url, fromPageStart = fromPageStart)
 
     internal fun isMetaDomain(domain: String): Boolean =
         PrivacyUrlSanitizer.isMetaDomain(domain)
@@ -783,6 +783,7 @@ open class BrowserWebViewClient(
                     }
                 }
                 if (cleaned != url) {
+                    externalNavigationHandler.uncountNavigation(url)
                     view?.post { view.loadUrl(cleaned) }
                     return true
                 }
@@ -798,6 +799,7 @@ open class BrowserWebViewClient(
                     } else {
                         canonical
                     }
+                    externalNavigationHandler.uncountNavigation(url)
                     view?.post { view.loadUrl(finalCanonical) }
                     return true
                 }
@@ -811,6 +813,7 @@ open class BrowserWebViewClient(
                     upgradedUrls.add(url)
                     upgradedUrls.add(normalizedUrl)
                     val httpsUrl = url.replaceFirst("http://", "https://")
+                    externalNavigationHandler.uncountNavigation(url)
                     view?.post { view.loadUrl(httpsUrl) }
                     return true
                 }
@@ -1153,7 +1156,7 @@ open class BrowserWebViewClient(
                 // Do not let data: or asset error pages overwrite the active URL or clear synthetic error state!
                 return
             }
-            if (checkAndBreakRedirectLoop(view, url)) {
+            if (checkAndBreakRedirectLoop(view, url, fromPageStart = true)) {
                 return
             }
             onyxWv?.pageBlockedCount = 0
