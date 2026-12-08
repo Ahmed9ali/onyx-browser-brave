@@ -685,7 +685,34 @@
   function splitWords(v) {
     return String(v || "").replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_\-.:\/]+/g, " ");
   }
+  // v36: the search box of a list of years / months / days ("Birth year" on FydeOS): the box IS the date-of-birth part, whatever its
+  // placeholder ("Search") says. Decided from the list around it, so no year has to be tapped to record it.
+  function searchListDateType(el) {
+    try {
+      if ((el.tagName || "").toLowerCase() !== "input") return "";
+      const hay = ((el.getAttribute("placeholder") || "") + " " + (el.getAttribute("aria-label") || "") + " " + (el.name || "") + " " + (el.type || "")).toLowerCase();
+      const looksSearch = /search|filter|find/.test(hay) || el.getAttribute("role") === "combobox";
+      if (!looksSearch) return "";
+      const page = ((document.body && document.body.innerText) || "").slice(0, 6000).toLowerCase();
+      const birthCtx = /\b(birth|born|dob|date of birth|age)\b/.test(page);
+      for (let q = el.parentElement, d = 0; q && d < 8 && q !== document.body; d++, q = q.parentElement) {
+        const near = (q.innerText || "").slice(0, 400).toLowerCase();
+        const m = /\b(birth\s*year|year of birth)\b/.exec(near);
+        if (m) return "dobYear";
+        if (/\bbirth\s*month\b/.test(near)) return "dobMonth";
+        if (/\bbirth\s*day\b/.test(near)) return "dobDay";
+        const lv = dateLeaves(q);
+        if (lv.length >= 3 && stacked(lv)) {
+          const sh = columnShape(lv);
+          if (sh && birthCtx) return sh === "year" ? "dobYear" : sh === "month" ? "dobMonth" : "dobDay";
+          return "";
+        }
+      }
+    } catch (_) {}
+    return "";
+  }
   function classify(el) {
+    { const sl = searchListDateType(el); if (sl) return sl; }
     const tag = (el.tagName || "").toLowerCase();
     const type = (el.type || "").toLowerCase();
     const role = (el.getAttribute("role") || "").toLowerCase();

@@ -1702,6 +1702,29 @@
     }
     return null;
   }
+  // a visible row whose whole text is the wanted value ("2008"), looked for around the search box first, then anywhere on screen
+  function rowByText(sb, q) {
+    var want = String(q).replace(/\s+/g, " ").trim().toLowerCase(), best = null;
+    function scanIn(root) {
+      var c = []; try { c = root.querySelectorAll("li,[role=option],button,a,div,span,p"); } catch (_) {}
+      for (var i = 0; i < c.length && i < 1500; i++) {
+        var x = c[i]; if (x === sb || x.contains(sb) || x.querySelector("input")) continue;
+        var t = (x.innerText || x.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+        if (t !== want) continue;
+        var r = x.getBoundingClientRect(); if (r.width < 4 || r.height < 4) continue;
+        if (!best || r.width * r.height < best.r.width * best.r.height) best = { el: x, r: r };
+      }
+    }
+    for (var q2 = sb.parentElement, d = 0; q2 && d < 8 && !best; d++, q2 = q2.parentElement) scanIn(q2);
+    if (!best) scanIn(sb.ownerDocument);
+    return best ? best.el : null;
+  }
+  async function enterKey(sb) {
+    ["keydown", "keypress", "keyup"].forEach(function (t) {
+      try { sb.dispatchEvent(new (sb.ownerDocument.defaultView.KeyboardEvent)(t, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true })); } catch (_) {}
+    });
+    await sleep(300);
+  }
   async function typeAndPick(sb, p) {
     var win = sb.ownerDocument.defaultView, desc = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value");
     var q = String(p.wanted == null ? "" : p.wanted);
@@ -1712,8 +1735,10 @@
     await sleep(450);
     var fo = await findInOpenList(p, sb);
     if (!fo) { await sleep(700); fo = await findInOpenList(p, sb); }
-    if (!fo) return null;
-    return await clickOption(fo, sb, p);
+    if (!fo) fo = rowByText(sb, q);
+    if (fo) return await clickOption(fo, sb, p);
+    await enterKey(sb);   // many search boxes take the first match on Enter
+    return null;
   }
   // the flag / "+91" control in the same row as [box]
   function dialTriggerNear(box) {
@@ -1832,7 +1857,9 @@
         await sleep(400);
         var fo3 = null; try { fo3 = await findInOpenList(p, el); } catch (_) {}
         if (!fo3) { await sleep(700); try { fo3 = await findInOpenList(p, el); } catch (_) {} }
+        if (!fo3) { var qy = /^dob/.test(p.fieldType || "") && datePart(p) ? String(datePart(p).n) : String(p.wanted == null ? "" : p.wanted); fo3 = rowByText(el, qy); }
         if (fo3) return J(await clickOption(fo3, el, p));
+        await enterKey(el);
       }
       if (isDob) {
         // A calendar pop-up that opened on focus (react-datepicker, jQuery UI...): close it with Escape, never Enter

@@ -57,6 +57,7 @@ fun GroupDetailScreen(
     var editingIndex by remember { mutableIntStateOf(-1) }
     var editingFieldType by remember { mutableStateOf("") }
     var editingValue by remember { mutableStateOf("") }
+    var editingCopies by remember { mutableStateOf("") }   // extra copies of the entry being edited
 
     Box(
         modifier = Modifier
@@ -174,7 +175,7 @@ fun GroupDetailScreen(
                     entries.forEachIndexed { index, entry ->
                         DdgCard(
                             onClick = {
-                                editingIndex = index
+                                editingIndex = index; editingCopies = ""
                                 editingFieldType = entry.fieldType
                                 editingValue = entry.value
                             },
@@ -399,6 +400,13 @@ fun GroupDetailScreen(
                         label = "Value",
                         singleLine = false,
                     )
+                    Spacer(Modifier.height(10.dp))
+                    DdgTextField(
+                        value = editingCopies,
+                        onValueChange = { editingCopies = it.filter { c -> c.isDigit() }.take(3) },
+                        label = "Add extra copies of this entry (e.g. 3)",
+                        singleLine = true,
+                    )
                     Spacer(Modifier.height(16.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -420,6 +428,8 @@ fun GroupDetailScreen(
                                     newFieldType = editingFieldType.trim().ifBlank { "text" },
                                     newValue = editingValue.trim(),
                                 )
+                                VaultRepository.duplicateEntry(groupName, editingIndex, editingCopies.toIntOrNull() ?: 0)
+                                editingCopies = ""
                                 editingIndex = -1
                             },
                         )

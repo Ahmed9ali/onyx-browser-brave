@@ -227,6 +227,20 @@ object VaultRepository {
         save()
     }
 
+    /** Puts [copies] more unused copies of the entry at [index] right after it ("+60" three times, a country four times). */
+    fun duplicateEntry(groupName: String, index: Int, copies: Int) {
+        val n = copies.coerceIn(0, 500)
+        if (n == 0) return
+        groups.value = groups.value.map { g ->
+            if (g.name != groupName || index !in g.entries.indices) return@map g
+            val src = g.entries[index]
+            val list = g.entries.toMutableList()
+            list.addAll(index + 1, List(n) { src.copy(used = false) })
+            g.copy(entries = list)
+        }
+        save()
+    }
+
     fun appendEntriesToGroup(groupName: String, rawText: String) {
         val group = getGroup(groupName)
         if (group == null) {

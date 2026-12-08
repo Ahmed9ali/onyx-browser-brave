@@ -834,7 +834,13 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
                 LocalFileLoader.loadLocalFile(this, wv, activeTab.url)
                 binding.swipeRefreshLayout.isRefreshing = false
             } else {
-                wv?.reload() 
+                wv?.reload()
+                // The spinner only says "refresh started" (the progress bar shows the loading). It used to wait for progress 100 of
+                // the displayed tab, so a reload that never reported it (single-page sites, a tab change, a stalled page) left the
+                // spinner hanging for good.
+                binding.swipeRefreshLayout.postDelayed({
+                    if (binding.swipeRefreshLayout.isRefreshing) binding.swipeRefreshLayout.isRefreshing = false
+                }, 700L)
             }
         }
         // Fluid, responsive pull-to-refresh trigger distance (76dp matching modern Chrome & Clint).

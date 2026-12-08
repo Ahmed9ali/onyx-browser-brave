@@ -67,6 +67,7 @@ fun ScriptDetailScreen(
     var loopFromIn by remember { mutableStateOf("1") }
     var loopToIn by remember { mutableStateOf("1") }
     var loopTimesIn by remember { mutableStateOf("5") }
+    var waitEditId by remember { mutableStateOf<String?>(null) }   // a Wait step whose time is being changed
     var loopWaitIn by remember { mutableStateOf("0") }
     // Choice step editor
     var choiceOptionIn by remember { mutableStateOf("") }
@@ -529,20 +530,26 @@ fun ScriptDetailScreen(
             title = "Wait Time (seconds)",
             value = waitInput,
             onValueChange = { waitInput = it.filter { c -> c.isDigit() }.take(3) },
-            confirmLabel = "Add",
+            confirmLabel = if (waitEditId != null) "Save" else "Add",
             cancelLabel = "Cancel",
             onConfirm = {
                 val secs = (waitInput.toLongOrNull() ?: 2L).coerceIn(1L, 300L)
-                steps = steps + RecordedStep(
-                    sequenceIndex = steps.size + 1,
-                    kind = StepKind.Wait,
-                    waitMs = secs * 1000,
-                    displayLabel = "Wait ${secs}s",
-                )
+                val editId = waitEditId
+                if (editId != null) {
+                    steps = steps.map { if (it.id == editId) it.copy(waitMs = secs * 1000, displayLabel = "Wait ${secs}s") else it }
+                } else {
+                    steps = steps + RecordedStep(
+                        sequenceIndex = steps.size + 1,
+                        kind = StepKind.Wait,
+                        waitMs = secs * 1000,
+                        displayLabel = "Wait ${secs}s",
+                    )
+                }
+                waitEditId = null
                 showWaitDialog = false
                 showAddStepDialog = false
             },
-            onDismiss = { showWaitDialog = false },
+            onDismiss = { waitEditId = null; showWaitDialog = false },
         )
     }
 
@@ -790,6 +797,18 @@ fun ScriptDetailScreen(
                         color = AutomationTheme.colors.text.secondary,
                         fontSize = 14.sp,
                     )
+                    if (step.kind == StepKind.Wait) {
+                        Spacer(Modifier.height(16.dp))
+                        DdgPrimaryButton(
+                            text = "Change wait time",
+                            onClick = {
+                                waitEditId = step.id
+                                waitInput = (step.waitMs / 1000L).coerceAtLeast(1L).toString()
+                                stepToEdit = null
+                                showWaitDialog = true
+                            },
+                        )
+                    }
                     if (step.kind == StepKind.LoopStart) {
                         Spacer(Modifier.height(16.dp))
                         DdgPrimaryButton(
