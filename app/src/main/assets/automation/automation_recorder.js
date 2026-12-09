@@ -446,8 +446,10 @@
     return "";
   }
   // v36: the visible rows of the list that just opened under / next to [opener]
+  let lastRowsScroll = false;
   function openRowTexts(opener) {
     const rect = opener.getBoundingClientRect(), out = [];
+    lastRowsScroll = false;
     const nodes = document.querySelectorAll("[role=option],[role=menuitem],li,[class*='option' i],[class*='item' i]");
     for (let i = 0; i < nodes.length && i < 1500 && out.length < 60; i++) {
       const n = nodes[i];
@@ -456,7 +458,16 @@
       if (r.width < 40 || r.height < 14 || r.bottom < 0 || r.top > window.innerHeight) continue;
       if (r.top < rect.top - 4 && !insidePopup(n)) continue;
       const t = (n.innerText || n.textContent || "").replace(/\s+/g, " ").trim();
-      if (t && t.length <= 60 && out.indexOf(t) < 0) out.push(t);
+      if (t && t.length <= 60 && out.indexOf(t) < 0) {
+        out.push(t);
+        if (out.length === 1) {
+          // a list that scrolls is a long list: not a small choice
+          try { for (let q = n.parentElement, d = 0; q && q !== document.body && d < 6; d++, q = q.parentElement) {
+            const oy = getComputedStyle(q).overflowY;
+            if (/(auto|scroll)/.test(oy) && q.scrollHeight > q.clientHeight + 6) { lastRowsScroll = true; break; }
+          } } catch (_) {}
+        }
+      }
     }
     return out;
   }
@@ -1514,14 +1525,23 @@
       // v36: a SMALL list (2-12 options, nothing to scroll) that is not countries / dial codes / dates is a CHOICE: when one option is
       // picked the step becomes "Choose <option>" and remembers it. Opened and closed without picking: the step stays what it was
       // (a normal input that takes its value from My Data).
-      if (!wheel && !isChoice && !isTextField(actual) && tag !== "select" && !isDatePart &&
-          (kind === "ClickNext" || /^(countryCode|country|state|city|currency)$/.test(String(inferredType || "")))) {
-        const opener2 = actual; let armed = false;
+      // react-select style boxes: the tapped element is a tiny input inside the control; the shown value lives in the control
+      const selHost = isTextField(actual) ? (function () {
+        try {
+          if (actual.type === "password" || actual.type === "email" || actual.type === "tel" || actual.type === "number") return null;
+          const h = actual.closest("[class*='control' i],[class*='select' i],[role=combobox]");
+          if (h && h !== actual && (actual.readOnly || actual.getAttribute("role") === "combobox" || /select|control/i.test(String(h.className || "")))) return h;
+        } catch (_) {}
+        return null;
+      })() : null;
+      if (!wheel && !isChoice && (!isTextField(actual) || selHost) && tag !== "select" && !isDatePart &&
+          (kind === "ClickNext" || selHost || /^(countryCode|country|state|city|currency)$/.test(String(inferredType || "")))) {
+        const opener2 = selHost || actual; let armed = false;
         const arm = function (attempt) {
           try {
             if (armed) return;
             const rows = openRowTexts(opener2);
-            if (rows.length >= 2 && rows.length <= 12 && !sniffListType(opener2) && !rows.every(dateRow)) {
+            if (rows.length >= 2 && rows.length <= 12 && !lastRowsScroll && !rows.every(dateRow)) {
               armed = true;
               lastPickerEl = opener2; lastPickerAt = Date.now(); lastChoiceEl = opener2; lastChoiceAt = Date.now();
               const t0 = chosenNow(opener2); let last = t0, stable = 0, ticks = 0, sent = false;
@@ -1544,6 +1564,26 @@
           } catch (_) {}
         };
         setTimeout(function () { arm(1); }, 550);
+      }
+
+      // v37: a native <select> with a short list (country / state / city / currency, <= 12 options): picking one makes it a CHOICE
+      if (!wheel && !isChoice && tag === "select" && inferredType !== "text" && inferredType !== "unknown") {
+        try {
+          const opts = Array.prototype.filter.call(actual.options || [], function (o) { return String(o.text || o.label || "").trim() && !/^(select|choose|please|--|—)/i.test(String(o.text || "").trim()) && o.value !== ""; });
+          if (opts.length >= 1 && opts.length <= 12) {
+            const sel0 = actual, onPick2 = function () {
+              try {
+                const t = chosenNow(sel0); if (!t) return;
+                const upd = { kind: "Update", op: "choice", makeChoice: true, displayLabel: payload.displayLabel, label: payload.displayLabel, ariaLabel: payload.ariaLabel, placeholder: payload.placeholder,
+                  cssSelector: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth, chosen: t, seq: ++S.seq };
+                S.pending.set(upd.seq, { el: sel0, label: "choice " + t });
+                sendToBridge(upd, sel0);
+              } catch (_) {}
+            };
+            sel0.addEventListener("change", onPick2);
+            setTimeout(function () { try { sel0.removeEventListener("change", onPick2); } catch (_) {} }, 120000);
+          }
+        } catch (_) {}
       }
 
       // the option is picked AFTER the tap: tell the step what was chosen

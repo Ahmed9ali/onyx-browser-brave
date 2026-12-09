@@ -1233,6 +1233,27 @@
     if (el.id === "selectedCountry" || el.matches(".hwid-selectedCountryName,[id*=selectedCountry]")) {
       trigger = el.closest("[role=button],button,[onclick],.hwid-countryWidthFix,.hwid-selectedCountryName") || el;
     }
+    // v37: the button wraps (or sits right on top of) a hidden native <select> that holds every option (Badoo country codes): the list
+    // that opens is Android's own dialog, which no script can see or scroll. Set the select itself.
+    try {
+      var hs = null;
+      if (trigger.tagName === "SELECT") hs = trigger;
+      else {
+        hs = trigger.querySelector && trigger.querySelector("select");
+        for (var hp = trigger.parentElement, hd = 0; !hs && hp && hd < 2; hp = hp.parentElement, hd++) hs = hp.querySelector("select");
+      }
+      if (hs && hs.options && hs.options.length >= 2) {
+        var hOpt = pickOption(Array.prototype.slice.call(hs.options), p);
+        if (hOpt) {
+          var setter = Object.getOwnPropertyDescriptor(hs.ownerDocument.defaultView.HTMLSelectElement.prototype, "value");
+          if (setter && setter.set) setter.set.call(hs, hOpt.value); else hs.value = hOpt.value;
+          hs.selectedIndex = hOpt.index;
+          dispatch(hs, "input"); dispatch(hs, "change");
+          await sleep(300);
+          return { ok: true, via: "hidden select" };
+        }
+      }
+    } catch (_) {}
     var before = text(trigger);
     if (valueMatches(before, p, false)) return { ok: true, via: "already set" };
     var opened = !!p.skipOpen;
