@@ -772,7 +772,8 @@ open class BrowserWebViewClient(
                             sourceUrl = currentPageUrl.ifBlank { cleaned },
                             resourceType = AdBlockEngine.RESOURCE_TYPE_MAIN_FRAME
                         )
-                        if (!nativeRewrite.isNullOrBlank()) {
+                        // A query-only rewrite must keep scheme/host/port; never navigate to a mangled origin.
+                        if (!nativeRewrite.isNullOrBlank() && PrivacyUrlSanitizer.hasSameOrigin(cleaned, nativeRewrite)) {
                             cleaned = nativeRewrite
                         }
                     }
@@ -784,7 +785,7 @@ open class BrowserWebViewClient(
                 }
                 if (cleaned != url) {
                     externalNavigationHandler.uncountNavigation(url)
-                    view?.post { view.loadUrl(cleaned) }
+                    postMainFrameLoad(view, url, cleaned)
                     return true
                 }
             }
@@ -800,7 +801,7 @@ open class BrowserWebViewClient(
                         canonical
                     }
                     externalNavigationHandler.uncountNavigation(url)
-                    view?.post { view.loadUrl(finalCanonical) }
+                    postMainFrameLoad(view, url, finalCanonical)
                     return true
                 }
             }
@@ -814,7 +815,7 @@ open class BrowserWebViewClient(
                     upgradedUrls.add(normalizedUrl)
                     val httpsUrl = url.replaceFirst("http://", "https://")
                     externalNavigationHandler.uncountNavigation(url)
-                    view?.post { view.loadUrl(httpsUrl) }
+                    postMainFrameLoad(view, url, httpsUrl)
                     return true
                 }
             }
@@ -973,8 +974,27 @@ open class BrowserWebViewClient(
                 }
             }
             true
-        } catch (_: Throwable) {
-            true
+        } catch (t: Throwable) {
+            // Never swallow a web navigation because of an internal error: returning true here cancels the
+            // load and leaves a blank page with the progress bar running. Only external schemes stay consumed.
+            android.util.Log.w("BrowserWebViewClient", "handleUrlLoading failed for ${uri.scheme}", t)
+            val s = uri.scheme?.lowercase()
+            !(s == "http" || s == "https")
+        }
+    }
+
+    /**
+     * Re-issues a main-frame navigation that shouldOverrideUrlLoading cancelled and replaced
+     * (tracking clean-up, AMP, http->https). The post is dropped when the page has meanwhile
+     * started another navigation, so a stale replacement can never cancel a newer one.
+     */
+    private fun postMainFrameLoad(view: WebView?, cancelledUrl: String, replacement: String) {
+        if (view == null) return
+        view.post {
+            val pending = (view as? BrowserWebView)?.pendingMainFrameUrl ?: pendingMainFrameUrl
+            if (pending == null || pending == cancelledUrl) {
+                view.loadUrl(replacement)
+            }
         }
     }
 

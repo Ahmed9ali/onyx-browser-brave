@@ -1717,9 +1717,18 @@ object AutomationEngine {
                 val css = sanitizeString(obj.optString("cssSelector", ""), 500)
                 val key = if (fh.isNotBlank()) "$FRAME_PREFIX$fh$FRAME_SUFFIX$css" else css
                 val chosen = sanitizeString(obj.optString("chosen", ""), 90)
+                // makeChoice: a small list (a few options, no scrolling) was opened and one option picked: whatever the tap was first
+                // recorded as (a button, "country code" by mistake...) is a CHOICE that remembers the option
+                val makeChoice = obj.optBoolean("makeChoice", false)
                 val target = hudRecordedSteps.lastOrNull { it.kind == StepKind.Field && it.fieldType == "choice" && it.cssSelector == key }
+                    ?: if (makeChoice) hudRecordedSteps.lastOrNull { (it.kind == StepKind.ClickNext || it.kind == StepKind.Field) && it.cssSelector == key } else null
                 if (target == null || chosen.isBlank()) { ackRecorder(seq, false, "no choice step to update"); return }
-                hudRecordedSteps = hudRecordedSteps.map { if (it.id == target.id) it.copy(buttonLabel = chosen) else it }
+                hudRecordedSteps = hudRecordedSteps.map {
+                    if (it.id != target.id) it
+                    else if (it.fieldType == "choice") it.copy(buttonLabel = chosen)
+                    else it.copy(kind = StepKind.Field, fieldType = "choice", buttonLabel = chosen, verified = true,
+                        displayLabel = sanitizeString("Choose " + choiceLabel(obj, chosen), 100))
+                }
                 ackRecorder(seq, true, "choice: $chosen")
                 return
             }

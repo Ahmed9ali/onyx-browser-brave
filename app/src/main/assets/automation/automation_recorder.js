@@ -445,6 +445,23 @@
     if (names >= Math.max(4, texts.length * 0.4)) return "country";
     return "";
   }
+  // v36: the visible rows of the list that just opened under / next to [opener]
+  function openRowTexts(opener) {
+    const rect = opener.getBoundingClientRect(), out = [];
+    const nodes = document.querySelectorAll("[role=option],[role=menuitem],li,[class*='option' i],[class*='item' i]");
+    for (let i = 0; i < nodes.length && i < 1500 && out.length < 60; i++) {
+      const n = nodes[i];
+      if (opener.contains(n) || n.querySelector("li,[role=option]")) continue;
+      const r = n.getBoundingClientRect();
+      if (r.width < 40 || r.height < 14 || r.bottom < 0 || r.top > window.innerHeight) continue;
+      if (r.top < rect.top - 4 && !insidePopup(n)) continue;
+      const t = (n.innerText || n.textContent || "").replace(/\s+/g, " ").trim();
+      if (t && t.length <= 60 && out.indexOf(t) < 0) out.push(t);
+    }
+    return out;
+  }
+  const MONTH_ROW_RX = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?$/i;
+  function dateRow(t) { return /^(19|20)\d\d$/.test(t) || MONTH_ROW_RX.test(t) || /^([1-9]|[12]\d|3[01])$/.test(t); }
   // v34: is [el] a row of the list that [opener] opened? (inside an option / menu item / list box that is on screen, or inside
   // the rectangle those rows cover). A button elsewhere on the page ("Continue", "Start now") is never part of the list.
   function inOpenList(opener, el) {
@@ -514,6 +531,11 @@
     if (tag === "select" && selectIsDial(el)) return "countryCode";
     if (!isTextInput && tag !== "select" && ownText.length <= 40 && /\(?\+\s?\d{1,4}\)?\s*$/.test(ownText) && nearPhoneInput(el)) return "countryCode";
     if (!isTextInput && ownText.length <= 6 && looksLikeDialPicker(el)) return "countryCode";
+    // v36: the whole picker is one element and its text is the +NN list itself ("Afghanistan +93 Albania +355 ...", Badoo)
+    if (!isTextInput && tag !== "select" && !(el.querySelector && el.querySelector("input:not([type='hidden']),textarea"))) {
+      const full = String(el.textContent || "");
+      if (full.length < 6000 && (full.match(/\+\s?\d{1,4}(?!\d)/g) || []).length >= 4 && nearPhoneInput(el)) return "countryCode";
+    }
 
     // "Confirm email" / "Re-enter e-mail" / "Retype email address" repeats the e-mail box above it (checked before autocomplete="email")
     {
@@ -714,6 +736,12 @@
   function classify(el) {
     { const sl = searchListDateType(el); if (sl) return sl; }
     const tag = (el.tagName || "").toLowerCase();
+    // v36: a link that leaves the page (a search result "Age Calculator - Birthday...") is a click, whatever words its text holds
+    if (tag === "a") {
+      const hrefA = String(el.getAttribute("href") || "").trim();
+      const roleA = (el.getAttribute("role") || "").toLowerCase();
+      if (hrefA && !/^(#|javascript:)/i.test(hrefA) && !/^(combobox|listbox|option|menuitem|tab)$/.test(roleA) && !el.hasAttribute("aria-haspopup")) return "";
+    }
     const type = (el.type || "").toLowerCase();
     const role = (el.getAttribute("role") || "").toLowerCase();
     const strongParts = [
@@ -752,7 +780,8 @@
     if (r !== "text" || buttonLike && !pickerish) {
       // a plain button never becomes a data field because the form around it talks about dates or phones
       if (buttonLike && !pickerish && ["countryCode", "country", "currency", "dob", "dobYear", "dobMonth", "dobDay", "state"].indexOf(r) !== -1 &&
-          !(r === "countryCode" && /^\+\d{1,4}$/.test((el.innerText || el.textContent || "").replace(/\s+/g, "")))) return "text";
+          !(r === "countryCode" && (/^\+\d{1,4}$/.test((el.innerText || el.textContent || "").replace(/\s+/g, "")) ||
+            (String(el.textContent || "").match(/\+\s?\d{1,4}(?!\d)/g) || []).length >= 4))) return "text";
       return r;
     }
     if (!fieldLike) return "text";
@@ -1325,7 +1354,8 @@
       // v32: a button / box that opens a calendar ("Pick a date") is a date of birth, never a choice
       if (!wheel && tag !== "select" && !isTextField(actual) && (inferredType === "text" || inferredType === "unknown" || inferredType === "")) {
         let dateTrig = false;
-        try {
+        const realLink = tag === "a" && /^(https?:|\/)/i.test(String(actual.getAttribute("href") || "").trim()) && !actual.hasAttribute("aria-haspopup");
+        if (!realLink) try {
           const lbl = ((actual.innerText || actual.textContent || "") + " " + (actual.getAttribute("aria-label") || "") + " " + (actual.getAttribute("placeholder") || "") + " " + (actual.getAttribute("class") || "") + " " + (actual.id || "")).toLowerCase();
           if (/\b(date|dob|birth|birthday|calendar|datepicker|date-picker)\b/.test(lbl) || /(date|calendar)/.test(lbl)) dateTrig = true;
           else if (actual.querySelector && actual.querySelector("[class*='calendar' i],[class*='date' i],[data-icon*='calendar' i],[aria-label*='calendar' i]")) dateTrig = true;
@@ -1357,7 +1387,7 @@
       const isDatePart = ["dob", "dobYear", "dobMonth", "dobDay"].indexOf(inferredType) !== -1;
       if (["country", "countryCode", "currency", "state"].indexOf(inferredType) !== -1 && !isTextField(actual)) {
         // the same picker tapped again (to close it, or to re-open it) is still ONE step
-        if (lastPickerEl === actual && now - lastPickerAt < 20000) { ignore("IGNORED (" + src + "): same picker tapped again", actual); return; }
+        if (lastPickerEl === actual && now - lastPickerAt < 5000) { ignore("IGNORED (" + src + "): same picker tapped again", actual); return; }
         // a row of the list this picker just opened (same kind of field again, inside the list or right under the picker): the choice, not a new field
         if (lastPickerEl && lastPickerEl !== actual && lastPickerType === inferredType && now - lastPickerAt < 20000 && tag !== "input" && tag !== "select" && role !== "combobox" && !actual.hasAttribute("aria-haspopup")) {
           if (inOpenList(lastPickerEl, actual)) {
@@ -1479,6 +1509,41 @@
           } catch (_) {}
         };
         setTimeout(function () { check(1); }, 500);
+      }
+
+      // v36: a SMALL list (2-12 options, nothing to scroll) that is not countries / dial codes / dates is a CHOICE: when one option is
+      // picked the step becomes "Choose <option>" and remembers it. Opened and closed without picking: the step stays what it was
+      // (a normal input that takes its value from My Data).
+      if (!wheel && !isChoice && !isTextField(actual) && tag !== "select" && !isDatePart &&
+          (kind === "ClickNext" || /^(countryCode|country|state|city|currency)$/.test(String(inferredType || "")))) {
+        const opener2 = actual; let armed = false;
+        const arm = function (attempt) {
+          try {
+            if (armed) return;
+            const rows = openRowTexts(opener2);
+            if (rows.length >= 2 && rows.length <= 12 && !sniffListType(opener2) && !rows.every(dateRow)) {
+              armed = true;
+              lastPickerEl = opener2; lastPickerAt = Date.now(); lastChoiceEl = opener2; lastChoiceAt = Date.now();
+              const t0 = chosenNow(opener2); let last = t0, stable = 0, ticks = 0, sent = false;
+              const iv = setInterval(function () {
+                ticks++;
+                const t = chosenNow(opener2);
+                if (t && t !== t0) { if (t === last) stable++; else { stable = 0; last = t; } }
+                if (stable >= 2 || ticks > 150) {
+                  clearInterval(iv);
+                  if (!sent && t && t !== t0) {
+                    sent = true;
+                    const upd = { kind: "Update", op: "choice", makeChoice: true, displayLabel: payload.displayLabel, label: payload.displayLabel, ariaLabel: payload.ariaLabel, placeholder: payload.placeholder,
+                      cssSelector: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth, chosen: t, seq: ++S.seq };
+                    S.pending.set(upd.seq, { el: opener2, label: "choice " + t });
+                    sendToBridge(upd, opener2);
+                  }
+                }
+              }, 400);
+            } else if (attempt < 3) setTimeout(function () { arm(attempt + 1); }, 600);
+          } catch (_) {}
+        };
+        setTimeout(function () { arm(1); }, 550);
       }
 
       // the option is picked AFTER the tap: tell the step what was chosen

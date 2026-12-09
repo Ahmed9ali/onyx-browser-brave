@@ -944,6 +944,29 @@
       if (Wg.n > 60 || Wg.same >= 4) { g.__ddgScrollSwipe = null; return null; }
       var vvg = window.visualViewport, vwg = window.innerWidth || 400;
       var gy = band.hi - 10, gy2 = band.hi - (band.hi - band.lo) * 0.7;
+      // v37: drag INSIDE the popup (the open list's own box), not down the middle of the page behind it (Badoo country codes)
+      try {
+        var pbox = g.__ddgRoot && g.__ddgRoot.isConnected ? g.__ddgRoot : null;
+        if (!pbox) {
+          var best0 = null, bestA = 1e12;
+          deepAll("div,ul,section,aside,[role=listbox],[role=dialog]").forEach(function (n) {
+            if (!visible(n) || n.scrollHeight <= n.clientHeight + 8 || n.clientHeight < 80) return;
+            var tx = text(n); if (tx.length > 8000) return;
+            var dials = (tx.match(/\+\s?\d{1,4}(?!\d)/g) || []).length;
+            if (dials < 4 && !(p && p.wanted && tx.toLowerCase().indexOf(String(p.wanted).toLowerCase().slice(0, 12)) >= 0 && n.scrollHeight > n.clientHeight * 1.5)) return;
+            var rr0 = n.getBoundingClientRect(), a0 = rr0.width * rr0.height;
+            if (a0 < bestA) { bestA = a0; best0 = n; }
+          });
+          pbox = best0;
+        }
+        if (pbox) {
+          var pr = visibleRect(pbox), ptop = Math.max(pr.top, band.lo), pbot = Math.min(pr.bottom, band.hi);
+          if (pbot - ptop > 60) {
+            var px = pr.left + pr.width * [0.5, 0.3, 0.7, 0.4][Wg.same % 4];
+            return { x: px, y: pbot - 12, y2: ptop + (pbot - ptop) * 0.25, dpr: window.devicePixelRatio || 1, vx: vvg ? vvg.offsetLeft : 0, vy: vvg ? vvg.offsetTop : 0, vs: vvg ? vvg.scale : 1 };
+          }
+        }
+      } catch (_) {}
       return { x: vwg * [0.5, 0.3, 0.7, 0.4][Wg.same % 4], y: gy, y2: gy2, dpr: window.devicePixelRatio || 1, vx: vvg ? vvg.offsetLeft : 0, vy: vvg ? vvg.offsetTop : 0, vs: vvg ? vvg.scale : 1 };
     }
     // the column of rows that has the most members
@@ -1846,9 +1869,11 @@
         var mp = /^\s*(\+\s?\d{1,4})\s*$/.exec(String(el.value || ""));
         if (mp) keepPrefix = mp[1].replace(/\s+/g, "");
       }
-      if (keepPrefix) { value = keepPrefix + value; setValue(keepPrefix); } else setValue("");
-      dispatch(el, "input");
-      if (p.humanize && type !== "date" && type !== "datetime-local" && type !== "month") {
+      // v37: a date box is written ONCE with the full date. Intermediate states (empty, "1", "19", "199"...) make some calendar widgets
+      // (demoqa's react-datepicker) throw "Invalid time value", which unmounts the whole page: a white screen.
+      if (keepPrefix) { value = keepPrefix + value; setValue(keepPrefix); } else if (!isDob) setValue("");
+      if (!isDob) dispatch(el, "input");
+      if (p.humanize && !isDob && type !== "date" && type !== "datetime-local" && type !== "month") {
         var cur = keepPrefix;
         for (var i = keepPrefix.length; i < value.length; i++) { cur += value[i]; setValue(cur); dispatch(el, "input"); await sleep(50 + Math.random() * 80); }
       } else { setValue(value); dispatch(el, "input"); }
