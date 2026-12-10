@@ -35,6 +35,8 @@ data class RecordedStep(
     val buttonLabel: String = "",
     val verified: Boolean = true,
     val addedAt: Long = System.currentTimeMillis(),
+    /** Recording only: unique id the recorder gave the tapped control; picks update exactly this step. */
+    val fid: String = "",
 ) {
     val isField get() = kind == StepKind.Field
     val isWait get() = kind == StepKind.Wait

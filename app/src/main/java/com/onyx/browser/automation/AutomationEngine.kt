@@ -786,7 +786,9 @@ object AutomationEngine {
             if (nativeTap(webView, nativeInfo)) {
                 delay(500)
                 val verdict = execStep(webView, "verify", JSONObject(), verifyHost)
+                // the tap made the page navigate (a menu item): its state is gone with the old document, the click itself succeeded
                 res = if (verdict.optBoolean("ok", false)) verdict
+                else if (verdict.optString("err") == "nothing to verify") JSONObject().put("ok", true).put("via", "page changed")
                 else JSONObject().put("ok", false).put("err", verdict.optString("err").ifBlank { res.optString("err") })
             } else {
                 res = JSONObject().put("ok", false).put("err", "option is outside the visible screen, could not tap it. " + res.optString("err"))
@@ -1720,7 +1722,10 @@ object AutomationEngine {
                 // makeChoice: a small list (a few options, no scrolling) was opened and one option picked: whatever the tap was first
                 // recorded as (a button, "country code" by mistake...) is a CHOICE that remembers the option
                 val makeChoice = obj.optBoolean("makeChoice", false)
-                val target = hudRecordedSteps.lastOrNull { it.kind == StepKind.Field && it.fieldType == "choice" && it.cssSelector == key }
+                // the unique id the recorder gave this tap: a pick can only ever update the step of the control that was tapped
+                val fid = sanitizeString(obj.optString("fid", ""), 60)
+                val target = if (fid.isNotBlank()) hudRecordedSteps.lastOrNull { it.fid == fid && (it.kind == StepKind.Field || it.kind == StepKind.ClickNext) }
+                else hudRecordedSteps.lastOrNull { it.kind == StepKind.Field && it.fieldType == "choice" && it.cssSelector == key }
                     ?: if (makeChoice) hudRecordedSteps.lastOrNull { (it.kind == StepKind.ClickNext || it.kind == StepKind.Field) && it.cssSelector == key } else null
                 if (target == null || chosen.isBlank()) { ackRecorder(seq, false, "no choice step to update"); return }
                 hudRecordedSteps = hudRecordedSteps.map {
@@ -1738,7 +1743,9 @@ object AutomationEngine {
                 val css = sanitizeString(obj.optString("cssSelector", ""), 500)
                 val key = if (fh.isNotBlank()) "$FRAME_PREFIX$fh$FRAME_SUFFIX$css" else css
                 val t = FieldTypeMapper.normalizeLooksLike(sanitizeString(obj.optString("fieldType", ""), 50))
-                val target = hudRecordedSteps.lastOrNull { (it.kind == StepKind.ClickNext || it.kind == StepKind.Field) && it.cssSelector == key }
+                val fidR = sanitizeString(obj.optString("fid", ""), 60)
+                val target = if (fidR.isNotBlank()) hudRecordedSteps.lastOrNull { it.fid == fidR && (it.kind == StepKind.ClickNext || it.kind == StepKind.Field) }
+                else hudRecordedSteps.lastOrNull { (it.kind == StepKind.ClickNext || it.kind == StepKind.Field) && it.cssSelector == key }
                 if (target == null || t.isBlank()) { ackRecorder(seq, false, "no step to retype"); return }
                 val sameBefore = hudRecordedSteps.count {
                     it.id != target.id && it.kind == StepKind.Field && VaultRepository.splitOrdinal(it.fieldType).first == VaultRepository.splitOrdinal(t).first
@@ -1837,6 +1844,7 @@ object AutomationEngine {
             }
             val displayLabel = sanitizeString(rawLabel, 100)
             val step = RecordedStep(
+                fid = sanitizeString(obj.optString("fid", ""), 60),
                 sequenceIndex = hudRecordedSteps.size + 1,
                 kind = stepKind,
                 fieldType = canonicalType,

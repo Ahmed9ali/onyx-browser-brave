@@ -104,7 +104,26 @@
   let lastTarget = null;
   let lastPickerEl = null, lastPickerAt = 0, lastPickerType = "", lastPickedText = "";
   // v37: the last tapped picker (drop-down / country / code box): its list rows are answers, not steps
-  let lastOpener = null, lastOpenerMem = null;
+  let lastOpener = null, lastOpenerMem = null, fidCounter = 0;
+  const FID_BASE = "f" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+  const NAV_RX = /\b(menu|navigation|nav|toggle|hamburger|burger|drawer|sidebar|offcanvas|more|account|profile|language|lang)\b/i;
+  // a control that really is a drop-down: a native select, a combobox / listbox, a known list type, or a custom select box.
+  // A hamburger / nav menu button or a link is never one.
+  function pickerish(el, type) {
+    try {
+      if (!el) return false;
+      const tg = (el.tagName || "").toLowerCase();
+      if (tg === "select") return true;
+      if (el.closest && el.closest("a[href]") && !/^(#|javascript:)/i.test(el.closest("a[href]").getAttribute("href") || "#")) return false;
+      const sig = (el.getAttribute("aria-label") || "") + " " + (el.getAttribute("class") || "") + " " + (el.id || "") + " " + (el.getAttribute("aria-controls") || "");
+      if (NAV_RX.test(sig) && !/combobox|listbox/i.test((el.getAttribute("role") || "") + (el.getAttribute("aria-haspopup") || ""))) return false;
+      if (/^(countryCode|country|state|city|currency|choice)$/.test(String(type || ""))) return true;
+      const role = (el.getAttribute("role") || "").toLowerCase(), hp = (el.getAttribute("aria-haspopup") || "").toLowerCase();
+      if (role === "combobox" || role === "listbox" || hp === "listbox") return true;
+      if (hp === "true" && !/\b(menu)\b/i.test(role)) return true;
+      return !!selectHostOf(el) || (typeof isCustomSelectLike === "function" && isCustomSelectLike(el));
+    } catch (_) { return false; }
+  }
   function selectHostOf(el) {
     try {
       if (!el || !/^(INPUT|TEXTAREA)$/.test(el.tagName)) return null;
@@ -468,10 +487,10 @@
     return "";
   }
   // v36: the visible rows of the list that just opened under / next to [opener]
-  let lastRowsScroll = false;
+  let lastRowsScroll = false, lastRowsSearch = false;
   function openRowTexts(opener) {
     const rect = opener.getBoundingClientRect(), out = [];
-    lastRowsScroll = false;
+    lastRowsScroll = false; lastRowsSearch = false;
     const nodes = document.querySelectorAll("[role=option],[role=menuitem],li,[class*='option' i],[class*='item' i]");
     for (let i = 0; i < nodes.length && i < 1500 && out.length < 60; i++) {
       const n = nodes[i];
@@ -483,6 +502,11 @@
       if (t && t.length <= 60 && out.indexOf(t) < 0) {
         out.push(t);
         if (out.length === 1) {
+          // a list with its own search box is a searchable input, not a small choice
+          try { for (let q = n.parentElement, d = 0; q && q !== document.body && d < 6; d++, q = q.parentElement) {
+            const si = q.querySelector("input:not([type='hidden']):not([type='checkbox']):not([type='radio'])");
+            if (si && si !== opener && !opener.contains(si) && si.offsetParent !== null) { lastRowsSearch = true; break; }
+          } } catch (_) {}
           // a list that scrolls is a long list: not a small choice
           try { for (let q = n.parentElement, d = 0; q && q !== document.body && d < 6; d++, q = q.parentElement) {
             const oy = getComputedStyle(q).overflowY;
@@ -1379,7 +1403,7 @@
           for (let q = sb.parentElement, d = 0; q && d < 8 && q !== document.body; d++, q = q.parentElement) if (q.contains(actual)) { samePopup = true; break; }
           if ((/search|filter|find/.test(hay) || sb.getAttribute("role") === "combobox") && samePopup) {
             const t = wheel.type === "dobYear" || wheel.type === "dobMonth" || wheel.type === "dobDay" ? wheel.type : "dobYear";
-            const upd = { kind: "Update", op: "retype", fieldType: t, cssSelector: lastTextCap.css, xpath: lastTextCap.xpath, frameHost: lastTextCap.frameHost, frameDepth: lastTextCap.frameDepth, seq: ++S.seq };
+            const upd = { kind: "Update", op: "retype", fid: lastTextCap.fid, fieldType: t, cssSelector: lastTextCap.css, xpath: lastTextCap.xpath, frameHost: lastTextCap.frameHost, frameDepth: lastTextCap.frameDepth, seq: ++S.seq };
             S.pending.set(upd.seq, { el: sb, label: "retype " + t });
             sendToBridge(upd, sb);
             lastTextCap = null;
@@ -1410,13 +1434,14 @@
       // v31: a custom (non-native) drop-down with no data type of its own ("Expertise": Beginner / Intermediate / Expert)
       let customChoice = false;
       if (!wheel && !isChoice && tag !== "select" && !isTextField(actual) && !dialTrigger && (inferredType === "text" || inferredType === "unknown" || inferredType === "") &&
-          (role === "combobox" || /^(listbox|true)$/i.test(actual.getAttribute("aria-haspopup") || "") || isCustomSelectLike(actual)) &&
+          (role === "combobox" || /^(listbox|true)$/i.test(actual.getAttribute("aria-haspopup") || "") || isCustomSelectLike(actual)) && pickerish(actual, inferredType) &&
           !/\b(menu|navigation|nav|toggle|hamburger|more|options?\s*menu|account)\b/i.test((actual.getAttribute("aria-label") || "") + " " + (actual.getAttribute("class") || "")) && actual.getAttribute("aria-haspopup") !== "menu") {
         isChoice = true; customChoice = true;
       }
       // v37: a tap inside the list the LAST picker opened. A short list (<= 12 rows, no scroll) makes that picker a CHOICE that remembers
       // the option; a long list keeps it a field (and a plain button that opens a country / dial-code list becomes one). The tap is not a step.
       if (!wheel && lastOpener && actual !== lastOpener.el && now - lastOpener.at < 30000 && tag !== "select" && lastOpener.host.isConnected &&
+          !(actual.closest && actual.closest("a[href]") && !/^(#|javascript:)/i.test(actual.closest("a[href]").getAttribute("href") || "#")) &&
           !lastOpener.host.contains(actual) && !actual.contains(lastOpener.host)) {
         try {
           const o = lastOpener;
@@ -1433,12 +1458,12 @@
             if (!rows) rows = openRowTexts(o.host);
             const scrolls = lastRowsScroll;
             const txt = typed ? "" : (actual.innerText || actual.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
-            const base = { kind: "Update", cssSelector: o.css, xpath: o.xpath, frameHost: o.frameHost, frameDepth: o.frameDepth };
-            if (!typed && txt && rows.length >= 2 && rows.length <= 12 && !scrolls && !rows.every(dateRow)) {
+            const base = { kind: "Update", fid: o.fid, cssSelector: o.css, xpath: o.xpath, frameHost: o.frameHost, frameDepth: o.frameDepth };
+            if (!typed && txt && rows.length >= 2 && rows.length <= 9 && !scrolls && !lastRowsSearch && !rows.every(dateRow)) {
               const upd = Object.assign({ op: "choice", makeChoice: true, displayLabel: o.displayLabel, label: o.displayLabel, ariaLabel: o.ariaLabel, placeholder: o.placeholder, chosen: txt, seq: ++S.seq }, base);
               S.pending.set(upd.seq, { el: o.el, label: "choice " + txt }); sendToBridge(upd, o.el);
               o.done = true; lastOpener = null;   // picked: the list is closed; a second tap on the picker re-arms it (lastOpenerMem)
-            } else if (rows.length > 12 || scrolls) {
+            } else if (rows.length > 9 || scrolls || lastRowsSearch) {
               if (["countryCode", "country", "currency", "state", "city"].indexOf(o.type) === -1) {
                 const ot = String(o.el.innerText || o.el.textContent || "").replace(/\s+/g, " ").trim();
                 const rt = (/\+\s?\d{1,4}\)?\s*$/.test(ot) || /^(?:\S{0,4}\s)?\+\s?\d{1,4}\b/.test(ot)) && nearPhoneInput(o.el) ? "countryCode" : "";
@@ -1538,6 +1563,7 @@
         } catch (_) { return ""; }
       };
       const payload = {
+        fid: FID_BASE + "-" + (++fidCounter),
         kind: kind, tag: tag, domType: type,
         name: actual.getAttribute("name") || "",
         domId: actual.id || "",
@@ -1577,14 +1603,14 @@
       sendToBridge(payload, actual);
       try {
         const hostEl = selectHostOf(actual);
-        if (!isDatePart && (!isTextField(actual) || hostEl) && tag !== "select") {
-          lastOpener = lastOpenerMem = { el: actual, host: hostEl || actual, at: Date.now(), type: inferredType, css: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth,
+        if (!isDatePart && (!isTextField(actual) || hostEl) && tag !== "select" && pickerish(actual, inferredType)) {
+          lastOpener = lastOpenerMem = { el: actual, host: hostEl || actual, at: Date.now(), type: inferredType, fid: payload.fid, css: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth,
             displayLabel: payload.displayLabel, ariaLabel: payload.ariaLabel, placeholder: payload.placeholder, done: false };
         } else if (tag === "select") {
-          lastOpenerMem = { el: actual, host: actual, at: Date.now(), type: inferredType, done: false };
+          lastOpenerMem = { el: actual, host: actual, at: Date.now(), type: inferredType, fid: payload.fid, done: false };
         }
       } catch (_) {}
-      if (isTextField(actual)) lastTextCap = { el: actual, t: Date.now(), css: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth };
+      if (isTextField(actual)) lastTextCap = { el: actual, t: Date.now(), fid: payload.fid, css: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth };
 
       // v33: a tap on a plain button / box that then opens a list of countries or dial codes (Bybit "Location", eBay flag) was
       // the COUNTRY / COUNTRY CODE picker: turn the step into that field, and ignore the rows tapped inside the list
@@ -1594,7 +1620,7 @@
           try {
             const t = sniffListType(opener);
             if (t) {
-              const upd = { kind: "Update", op: "retype", fieldType: t, cssSelector: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth, seq: ++S.seq };
+              const upd = { kind: "Update", op: "retype", fid: payload.fid, fieldType: t, cssSelector: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth, seq: ++S.seq };
               S.pending.set(upd.seq, { el: opener, label: "retype " + t });
               sendToBridge(upd, opener);
               lastPickerEl = opener; lastPickerAt = Date.now(); lastPickerType = t;
@@ -1619,13 +1645,13 @@
         return null;
       })() : null;
       if (!wheel && !isChoice && (!isTextField(actual) || selHost) && tag !== "select" && !isDatePart &&
-          (kind === "ClickNext" || selHost || /^(countryCode|country|state|city|currency)$/.test(String(inferredType || "")))) {
+          (kind === "ClickNext" || selHost || /^(countryCode|country|state|city|currency)$/.test(String(inferredType || ""))) && pickerish(actual, inferredType)) {
         const opener2 = selHost || actual; let armed = false;
         const arm = function (attempt) {
           try {
             if (armed) return;
             const rows = openRowTexts(opener2);
-            if (rows.length >= 2 && rows.length <= 12 && !lastRowsScroll && !rows.every(dateRow)) {
+            if (rows.length >= 2 && rows.length <= 9 && !lastRowsScroll && !lastRowsSearch && !rows.every(dateRow)) {
               armed = true;
               lastPickerEl = opener2; lastPickerAt = Date.now(); lastChoiceEl = opener2; lastChoiceAt = Date.now();
               const t0 = chosenNow(opener2); let last = t0, stable = 0, ticks = 0, sent = false;
@@ -1637,7 +1663,7 @@
                   clearInterval(iv);
                   if (!sent && t && t !== t0) {
                     sent = true;
-                    const upd = { kind: "Update", op: "choice", makeChoice: true, displayLabel: payload.displayLabel, label: payload.displayLabel, ariaLabel: payload.ariaLabel, placeholder: payload.placeholder,
+                    const upd = { kind: "Update", op: "choice", fid: payload.fid, makeChoice: true, displayLabel: payload.displayLabel, label: payload.displayLabel, ariaLabel: payload.ariaLabel, placeholder: payload.placeholder,
                       cssSelector: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth, chosen: t, seq: ++S.seq };
                     S.pending.set(upd.seq, { el: opener2, label: "choice " + t });
                     sendToBridge(upd, opener2);
@@ -1655,11 +1681,11 @@
       if (!wheel && !isChoice && tag === "select" && inferredType !== "text" && inferredType !== "unknown") {
         try {
           const opts = Array.prototype.filter.call(actual.options || [], function (o) { return String(o.text || o.label || "").trim() && !/^(select|choose|please|--|—)/i.test(String(o.text || "").trim()) && o.value !== ""; });
-          if (opts.length >= 1 && opts.length <= 12) {
+          if (opts.length >= 1 && opts.length <= 9) {
             const sel0 = actual, onPick2 = function () {
               try {
                 const t = chosenNow(sel0); if (!t) return;
-                const upd = { kind: "Update", op: "choice", makeChoice: true, displayLabel: payload.displayLabel, label: payload.displayLabel, ariaLabel: payload.ariaLabel, placeholder: payload.placeholder,
+                const upd = { kind: "Update", op: "choice", fid: payload.fid, makeChoice: true, displayLabel: payload.displayLabel, label: payload.displayLabel, ariaLabel: payload.ariaLabel, placeholder: payload.placeholder,
                   cssSelector: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth, chosen: t, seq: ++S.seq };
                 S.pending.set(upd.seq, { el: sel0, label: "choice " + t });
                 sendToBridge(upd, sel0);
@@ -1675,7 +1701,7 @@
       // the option is picked AFTER the tap: tell the step what was chosen
       if (isChoice) {
         const onPick = function () {
-          const upd = { kind: "Update", op: "choice", cssSelector: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth, chosen: chosenNow(actual), seq: ++S.seq };
+          const upd = { kind: "Update", op: "choice", fid: payload.fid, cssSelector: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth, chosen: chosenNow(actual), seq: ++S.seq };
           S.pending.set(upd.seq, { el: actual, label: "choice " + upd.chosen });
           sendToBridge(upd, actual);
         };
