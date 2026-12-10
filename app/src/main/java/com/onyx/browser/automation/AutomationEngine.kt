@@ -1560,10 +1560,13 @@ object AutomationEngine {
             currentWebView?.get()?.evaluateJavascript("try{ window.__automationRecorderResume(); }catch(_){}", null)
             return
         }
-        val webView = visibleWebView() ?: run {
+        // the tab the person is looking at: another tab's WebView must never name (or host) the script
+        val tabWebView = activeTabId?.let { webViewByTab[it]?.get() }
+        val webView = (if (tabWebView != null && isReallyVisible(tabWebView)) tabWebView else null) ?: visibleWebView() ?: run {
             Log.e(TAG, "startRecording: Failed, currentWebView is null")
             return
         }
+        currentWebView = WeakReference(webView)
         webView.evaluateJavascript("try { window.__automationRecorderStop(); } catch(_) {}", null)
         webView.evaluateJavascript("try { window.__automation_active = false; } catch(_) {}", null)
         val url = webView.url.orEmpty()
@@ -1798,6 +1801,13 @@ object AutomationEngine {
             }
             val storedCss = if (frameHost.isNotBlank()) "$FRAME_PREFIX$frameHost$FRAME_SUFFIX$cssSelector" else cssSelector
 
+            // the same dropdown opened again (the recorder gives a control one id for the whole recording): still ONE step
+            val fidIn = sanitizeString(obj.optString("fid", ""), 60)
+            if (fidIn.isNotBlank() && hudRecordedSteps.any { it.fid == fidIn }) {
+                Log.d(TAG, "DROPPED tap: same dropdown opened again (fid=$fidIn)")
+                ackRecorder(seq, false, "same dropdown")
+                return
+            }
             val last = hudRecordedSteps.lastOrNull()
             val now = System.currentTimeMillis()
             if (last != null && last.kind == stepKind && last.cssSelector == storedCss &&
