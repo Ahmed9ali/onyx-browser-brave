@@ -27,6 +27,14 @@
  */
 (function () {
   "use strict";
+  // v37: never run inside anti-bot / captcha frames: injected code there makes Cloudflare Turnstile, hCaptcha, reCAPTCHA, Arkose,
+  // DataDome, PerimeterX and eBay's bot check fail ("Verification failed", "Pardon our interruption")
+  try {
+    const h0 = String(location.hostname || "").toLowerCase(), p0 = String(location.pathname || "").toLowerCase();
+    if (/(^|\.)(challenges\.cloudflare\.com|hcaptcha\.com|arkoselabs\.com|funcaptcha\.com|captcha-delivery\.com|geo\.captcha-delivery\.com|px-cdn\.net|px-cloud\.net|perimeterx\.net|px-client\.net|geetest\.com|recaptcha\.net|turnstile\.com|kasada\.io)$/.test(h0) ||
+        (/(^|\.)google\.[a-z.]+$/.test(h0) && /^\/recaptcha\//.test(p0)) ||
+        /\/cdn-cgi\/(challenge-platform|cf-challenge)|\/splashui\/challenge|\/captcha\/(arkose|challenge)/.test(p0)) return;
+  } catch (_) {}
   const g = globalThis;
   const VERSION = "v31";
   const DEBUG = true;
@@ -61,15 +69,18 @@
   try {
     if (!g.__ddgClicky) g.__ddgClicky = new WeakSet();
     const origAdd = EventTarget.prototype.addEventListener;
-    if (!origAdd.__ddgPatched) {
-      const patched = function (type, fn, opts) {
-        try {
-          if (this && this.nodeType === 1 && /^(click|pointerdown|pointerup|mousedown|mouseup|touchstart|touchend)$/.test(type)) g.__ddgClicky.add(this);
-        } catch (_) {}
-        return origAdd.call(this, type, fn, opts);
-      };
-      patched.__ddgPatched = true;
-      EventTarget.prototype.addEventListener = patched;
+    if (!g.__ddgAddPatched) {
+      g.__ddgAddPatched = true;
+      // a Proxy keeps the native look (name, length, toString "[native code]") that bot checks compare
+      EventTarget.prototype.addEventListener = new Proxy(origAdd, {
+        apply: function (target, thisArg, args) {
+          try {
+            const type = args[0];
+            if (thisArg && thisArg.nodeType === 1 && /^(click|pointerdown|pointerup|mousedown|mouseup|touchstart|touchend)$/.test(type)) g.__ddgClicky.add(thisArg);
+          } catch (_) {}
+          return Reflect.apply(target, thisArg, args);
+        }
+      });
     }
   } catch (_) {}
 
@@ -92,6 +103,17 @@
 
   let lastTarget = null;
   let lastPickerEl = null, lastPickerAt = 0, lastPickerType = "", lastPickedText = "";
+  // v37: the last tapped picker (drop-down / country / code box): its list rows are answers, not steps
+  let lastOpener = null, lastOpenerMem = null;
+  function selectHostOf(el) {
+    try {
+      if (!el || !/^(INPUT|TEXTAREA)$/.test(el.tagName)) return null;
+      if (el.type === "password" || el.type === "email" || el.type === "tel" || el.type === "number") return null;
+      const h = el.closest("[class*='control' i],[class*='select' i],[role=combobox]");
+      if (h && h !== el && (el.readOnly || el.getAttribute("role") === "combobox" || /select|control/i.test(String(h.className || "")))) return h;
+    } catch (_) {}
+    return null;
+  }
   let lastTextCap = null;   // v35: the last text box recorded (a year list's search box)
   let lastChoiceEl = null, lastChoiceAt = 0;   // v31: custom drop-down recorded as a "choice" step
   let lastWheelCol = null, lastWheelAt = 0;
@@ -498,7 +520,15 @@
   function nearPhoneInput(el) {
     let cur = el.parentElement;
     const dialText = dialOnly((el.innerText || el.textContent || "").trim());
-    for (let d = 0; cur && d < 4; d++, cur = cur.parentElement) {
+    const PH_RX = /phone|mobile|tel\b|手机|手機|电话|電話|号码|號碼|휴대폰|전화/i;
+    for (let d = 0; cur && d < (dialText || /\+\s?\d{1,4}\s*\)?\s*$/.test(String(el.textContent || "").trim()) ? 6 : 4); d++, cur = cur.parentElement) {
+      try {
+        const ins = cur.querySelectorAll("input:not([type='hidden']):not([type='checkbox']):not([type='radio']):not([type='password'])");
+        for (let k = 0; k < ins.length && k < 6; k++) {
+          const ii = ins[k];
+          if (PH_RX.test((ii.getAttribute("placeholder") || "") + " " + (ii.getAttribute("aria-label") || "") + " " + (ii.getAttribute("name") || "") + " " + (ii.id || ""))) return true;
+        }
+      } catch (_) {}
       // a trigger that shows just "+91" is a code picker whenever ANY ordinary box sits beside it (Binance: the box has no phone attributes)
       if (dialText && cur.querySelector("input:not([type='hidden']):not([type='checkbox']):not([type='radio']):not([type='password'])")) return true;
       if (cur.querySelector("input[type='tel'],input[autocomplete^='tel'],input[name*='phone' i],input[name*='mobile' i],input[placeholder*='phone' i],input[placeholder*='mobile' i]")) return true;
@@ -632,9 +662,9 @@
       if (/\b(terms?|conditions?|agree|agreement|accept|privacy|polic(?:y|ies)|consent|i have read|i understand|i confirm|newsletters?|subscribe|subscription|marketing|promotions?|communications?|offers|updates|remember me|keep me|not a robot|i am human|human)\b/.test(c)) return "termscheckbox";
       return "checkbox";
     }
-    if (/\b(e-?mail)\b/.test(c)) return "email";
-    if (/\b(phone|mobile|tel|contact\s*number)\b/.test(c)) return "phone";
-    if (/\b(password|pass)\b/.test(c)) return "password";
+    if (/\b(e-?mail)\b|邮箱|邮件|電郵|電子郵件|이메일/.test(c)) return "email";
+    if (/\b(phone|mobile|tel|contact\s*number)\b|手机|手機|电话|電話|号码|號碼|휴대폰|전화/.test(c)) return "phone";
+    if (/\b(password|pass)\b|密码|密碼|비밀번호/.test(c)) return "password";
     if (type === "url" || /\b(web\s*site|website|homepage|home\s*page|site\s*url|url|web\s*address)\b/.test(c)) return "website";
     if (/\b(company|organi[sz]ation|business|employer|firm)\b/.test(c)) return "company";
     if (/\b(first|given)\s*name\b|\bfname\b/.test(c)) return "firstName";
@@ -792,7 +822,8 @@
       // a plain button never becomes a data field because the form around it talks about dates or phones
       if (buttonLike && !pickerish && ["countryCode", "country", "currency", "dob", "dobYear", "dobMonth", "dobDay", "state"].indexOf(r) !== -1 &&
           !(r === "countryCode" && (/^\+\d{1,4}$/.test((el.innerText || el.textContent || "").replace(/\s+/g, "")) ||
-            (String(el.textContent || "").match(/\+\s?\d{1,4}(?!\d)/g) || []).length >= 4))) return "text";
+            (String(el.textContent || "").match(/\+\s?\d{1,4}(?!\d)/g) || []).length >= 4 ||
+            (/\+\s?\d{1,4}\)?\s*$/.test(String(el.innerText || el.textContent || "").replace(/\s+/g, " ").trim()) && String(el.textContent || "").length <= 60)))) return "text";
       return r;
     }
     if (!fieldLike) return "text";
@@ -1383,6 +1414,50 @@
           !/\b(menu|navigation|nav|toggle|hamburger|more|options?\s*menu|account)\b/i.test((actual.getAttribute("aria-label") || "") + " " + (actual.getAttribute("class") || "")) && actual.getAttribute("aria-haspopup") !== "menu") {
         isChoice = true; customChoice = true;
       }
+      // v37: a tap inside the list the LAST picker opened. A short list (<= 12 rows, no scroll) makes that picker a CHOICE that remembers
+      // the option; a long list keeps it a field (and a plain button that opens a country / dial-code list becomes one). The tap is not a step.
+      if (!wheel && lastOpener && actual !== lastOpener.el && now - lastOpener.at < 30000 && tag !== "select" && lastOpener.host.isConnected &&
+          !lastOpener.host.contains(actual) && !actual.contains(lastOpener.host)) {
+        try {
+          const o = lastOpener;
+          const typed = isTextField(actual);
+          let hit = false;
+          if (!typed) hit = inOpenList(o.host, actual);
+          let rows = null;
+          if (typed) {
+            // the search box of a long list ("search country / area code") belongs to that list
+            const pop = actual.closest("[role=dialog],[class*='modal' i],[class*='popup' i],[class*='drawer' i],[class*='picker' i],[class*='overlay' i],[class*='country' i],[class*='select' i]");
+            if (pop && !pop.contains(o.host)) { rows = openRowTexts(o.host); hit = rows.length >= 5; }
+          }
+          if (hit && ["dob", "dobYear", "dobMonth", "dobDay"].indexOf(o.type) === -1) {
+            if (!rows) rows = openRowTexts(o.host);
+            const scrolls = lastRowsScroll;
+            const txt = typed ? "" : (actual.innerText || actual.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
+            const base = { kind: "Update", cssSelector: o.css, xpath: o.xpath, frameHost: o.frameHost, frameDepth: o.frameDepth };
+            if (!typed && txt && rows.length >= 2 && rows.length <= 12 && !scrolls && !rows.every(dateRow)) {
+              const upd = Object.assign({ op: "choice", makeChoice: true, displayLabel: o.displayLabel, label: o.displayLabel, ariaLabel: o.ariaLabel, placeholder: o.placeholder, chosen: txt, seq: ++S.seq }, base);
+              S.pending.set(upd.seq, { el: o.el, label: "choice " + txt }); sendToBridge(upd, o.el);
+              o.done = true; lastOpener = null;   // picked: the list is closed; a second tap on the picker re-arms it (lastOpenerMem)
+            } else if (rows.length > 12 || scrolls) {
+              if (["countryCode", "country", "currency", "state", "city"].indexOf(o.type) === -1) {
+                const ot = String(o.el.innerText || o.el.textContent || "").replace(/\s+/g, " ").trim();
+                const rt = (/\+\s?\d{1,4}\)?\s*$/.test(ot) || /^(?:\S{0,4}\s)?\+\s?\d{1,4}\b/.test(ot)) && nearPhoneInput(o.el) ? "countryCode" : "";
+                if (rt) {
+                  const upd = Object.assign({ op: "retype", fieldType: rt, seq: ++S.seq }, base);
+                  S.pending.set(upd.seq, { el: o.el, label: "retype " + rt }); sendToBridge(upd, o.el);
+                  o.type = rt;
+                }
+              }
+            }
+            ignore("IGNORED (" + src + "): an option of the list just opened", actual); return;
+          }
+        } catch (_) {}
+      }
+      // v37: the same picker tapped again to change its choice: still the one step (its change / list watcher updates the choice)
+      if (!wheel && lastOpenerMem && actual === lastOpenerMem.el && now - lastOpenerMem.at < 25000 && lastOpenerMem.done) {
+        lastOpenerMem.at = now; lastOpener = lastOpenerMem;
+        ignore("IGNORED (" + src + "): same picker tapped again", actual); return;
+      }
       // a row of the list that choice just opened is the answer, not a new step
       if (!wheel && !isChoice && lastChoiceEl && lastChoiceEl !== actual && now - lastChoiceAt < 20000 && tag !== "input" && tag !== "select" && !isTextField(actual)) {
         if (inOpenList(lastChoiceEl, actual)) { ignore("IGNORED (" + src + "): an option of the list just opened", actual); return; }
@@ -1500,6 +1575,15 @@
       S.pending.set(payload.seq, { el: actual, label: payload.displayLabel || tag });
       if (S.pending.size > 30) S.pending.delete(S.pending.keys().next().value);
       sendToBridge(payload, actual);
+      try {
+        const hostEl = selectHostOf(actual);
+        if (!isDatePart && (!isTextField(actual) || hostEl) && tag !== "select") {
+          lastOpener = lastOpenerMem = { el: actual, host: hostEl || actual, at: Date.now(), type: inferredType, css: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth,
+            displayLabel: payload.displayLabel, ariaLabel: payload.ariaLabel, placeholder: payload.placeholder, done: false };
+        } else if (tag === "select") {
+          lastOpenerMem = { el: actual, host: actual, at: Date.now(), type: inferredType, done: false };
+        }
+      } catch (_) {}
       if (isTextField(actual)) lastTextCap = { el: actual, t: Date.now(), css: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth };
 
       // v33: a tap on a plain button / box that then opens a list of countries or dial codes (Bybit "Location", eBay flag) was
@@ -1557,6 +1641,7 @@
                       cssSelector: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth, chosen: t, seq: ++S.seq };
                     S.pending.set(upd.seq, { el: opener2, label: "choice " + t });
                     sendToBridge(upd, opener2);
+                    if (lastOpenerMem && lastOpenerMem.host === opener2) { lastOpenerMem.done = true; lastOpenerMem.at = Date.now(); }
                   }
                 }
               }, 400);
@@ -1578,6 +1663,7 @@
                   cssSelector: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth, chosen: t, seq: ++S.seq };
                 S.pending.set(upd.seq, { el: sel0, label: "choice " + t });
                 sendToBridge(upd, sel0);
+                if (lastOpenerMem && lastOpenerMem.el === sel0) { lastOpenerMem.done = true; lastOpenerMem.at = Date.now(); }
               } catch (_) {}
             };
             sel0.addEventListener("change", onPick2);
