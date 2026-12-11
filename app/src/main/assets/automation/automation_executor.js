@@ -1805,6 +1805,69 @@
     }
     return null;
   }
+  // ---- verification code: the digits go into the boxes one by one, like a person typing
+  function otpGroupOf(el) {
+    var doc = el.ownerDocument, node = el.parentElement, depth = 0;
+    while (node && depth++ < 5) {
+      var ins = Array.prototype.slice.call(node.querySelectorAll("input")).filter(function (i) {
+        var t = lower(i.type); return (t === "text" || t === "tel" || t === "number" || t === "password" || t === "") && i.offsetWidth > 0;
+      });
+      var small = ins.filter(function (i) { return i.maxLength === 1 || i.getAttribute("maxlength") === "1"; });
+      var set = small.length >= 4 ? small : ins;
+      if (set.length >= 4 && set.length <= 8 && set.indexOf(el) >= 0) {
+        var r0 = set[0].getBoundingClientRect();
+        var same = set.every(function (i) { var r = i.getBoundingClientRect(); return Math.abs(r.width - r0.width) < 3 && Math.abs(r.top - r0.top) < 8; });
+        if (same) return set;
+      }
+      if (ins.length > 8) break;
+      node = node.parentElement;
+    }
+    return [el];
+  }
+  function setBoxValue(box, v) {
+    var proto = box.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    var d = Object.getOwnPropertyDescriptor(proto, "value");
+    if (d && d.set) d.set.call(box, v); else box.value = v;
+  }
+  async function fillOtp(el, code) {
+    var digits = String(code || "").replace(/\s+/g, "");
+    if (!digits) return { ok: false, err: "no verification code given" };
+    var boxes = otpGroupOf(el), win = el.ownerDocument.defaultView;
+    var read = function () { return boxes.map(function (b) { return String(b.value || ""); }).join(""); };
+    if (boxes.length === 1) {
+      try { el.focus(); } catch (_) {}
+      setBoxValue(el, digits);
+      el.dispatchEvent(new win.Event("input", { bubbles: true }));
+      el.dispatchEvent(new win.Event("change", { bubbles: true }));
+      await sleep(150);
+      return String(el.value) === digits ? { ok: true } : { ok: false, err: "the code box did not keep the code" };
+    }
+    if (digits.length !== boxes.length) return { ok: false, err: "the code has " + digits.length + " characters but the page has " + boxes.length + " boxes" };
+    var key = function (b, type, ch) {
+      try { b.dispatchEvent(new win.KeyboardEvent(type, { key: ch, code: /\d/.test(ch) ? "Digit" + ch : "Key" + ch.toUpperCase(), bubbles: true, cancelable: true })); } catch (_) {}
+    };
+    for (var i = 0; i < boxes.length; i++) {
+      var b = boxes[i], ch = digits.charAt(i);
+      try { b.focus(); } catch (_) {}
+      key(b, "keydown", ch);
+      setBoxValue(b, ch);
+      try { b.dispatchEvent(new win.InputEvent("input", { bubbles: true, data: ch, inputType: "insertText" })); }
+      catch (_) { b.dispatchEvent(new win.Event("input", { bubbles: true })); }
+      key(b, "keyup", ch);
+      await sleep(70 + Math.floor(Math.random() * 80));
+    }
+    await sleep(150);
+    if (read() === digits) return { ok: true };
+    // the boxes refused single digits: paste the whole code into the first one
+    try {
+      boxes[0].focus();
+      var dt = new win.DataTransfer(); dt.setData("text/plain", digits);
+      boxes[0].dispatchEvent(new win.ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    } catch (_) {}
+    await sleep(300);
+    return read() === digits ? { ok: true } : { ok: false, err: "the code boxes show \"" + read() + "\" instead of the code" };
+  }
+
   async function fill(p) {
     var started = Date.now(), el = null;
     while (Date.now() - started < ELEMENT_WAIT_MS && !el) { el = findElement(p); if (!el) await sleep(250); }
@@ -1812,6 +1875,8 @@
     try { await ensureEnabled(el); } catch (_) {}
     try {
       var tag = lower(el.tagName), type = lower(el.type), wanted = String(p.wanted == null ? "" : p.wanted);
+      // a verification code: ONE box, or one small box per digit
+      if (/^otp\d*$/.test(lower(p.fieldType || "")) && (tag === "input" || tag === "textarea")) return J(await fillOtp(el, wanted));
       // a radio group recorded as one "gender" step: tick the option the DATA names ("Female"), not only the one tapped while recording
       if (lower(el.type) === "radio" && wanted && !/^(true|false|1|0|on|off)$/i.test(wanted.trim())) {
         var alt = radioByValue(el, wanted);

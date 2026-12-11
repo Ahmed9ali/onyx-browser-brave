@@ -91,6 +91,7 @@ object AutomationEngine {
     // Picker-style controls that must always be recorded as Field steps, never as ClickNext.
     private val FORCE_FIELD_TYPES = setOf("country", "countrycode", "currency", "state", "dob", "dobyear", "dobmonth", "dobday")
     /** Types the recorder knows but FieldTypeMapper may not: they are kept as they are instead of becoming "Assign". */
+    private const val ASK_ME = "@ask"
     private val PASS_THROUGH_TYPES = setOf("website", "company", "choice", "checkbox")
 
     private var currentWebView: WeakReference<WebView>? = null
@@ -156,6 +157,36 @@ object AutomationEngine {
 
     var onShowFireDialog: ((String) -> Unit)? = null
     private var fireDialogContinuation: CancellableContinuation<Unit>? = null
+
+    // ---- a dropdown opened on the previous page (its list can be a page of its own): kept here, not in the page
+    @Volatile private var pendingDdFid = ""
+    @Volatile private var pendingDdType = ""
+    @Volatile private var pendingDdAt = 0L
+    fun pendingDropdownJson(): String {
+        if (pendingDdFid.isBlank() || System.currentTimeMillis() - pendingDdAt > 45_000L) return ""
+        return JSONObject().put("fid", pendingDdFid).put("type", pendingDdType).put("at", pendingDdAt).toString()
+    }
+
+    // ---- "Ask me": a verification code that only exists after the form was submitted
+    private var otpContinuation: CancellableContinuation<String?>? = null
+    var hudOtpPrompt by mutableStateOf<String?>(null); private set
+    private suspend fun awaitOtp(label: String): String? = suspendCancellableCoroutine { c ->
+        otpContinuation = c
+        hudOtpPrompt = label
+        c.invokeOnCancellation { otpContinuation = null; hudOtpPrompt = null }
+    }
+    fun submitOtp(code: String) {
+        val c = otpContinuation ?: return
+        otpContinuation = null
+        hudOtpPrompt = null
+        c.resumeWith(Result.success(code.trim().ifBlank { null }))
+    }
+    fun cancelOtp() {
+        val c = otpContinuation ?: return
+        otpContinuation = null
+        hudOtpPrompt = null
+        c.resumeWith(Result.success(null))
+    }
 
     private val _recordedSteps = MutableLiveData<List<RecordedStep>>(emptyList())
     val recordedSteps: LiveData<List<RecordedStep>> get() = _recordedSteps
@@ -462,6 +493,7 @@ object AutomationEngine {
         removeExecutorScript()
         fireDialogContinuation?.cancel()
         fireDialogContinuation = null
+        otpContinuation?.cancel(); otpContinuation = null; hudOtpPrompt = null
         currentConfig = null
         pendingBrowserConfig = null
         currentProfile = null
@@ -907,7 +939,16 @@ object AutomationEngine {
                         val mirrored = if (step.customValue.isBlank()) CONFIRM_OF[stBase]?.let { src ->
                             filledByBase[src]?.let { l -> l.getOrNull(stOrd - 1) ?: l.lastOrNull() }
                         } else null
-                        val valToFill = mirrored ?: resolveFieldValue(step, activeProfile, defaultProfile, slotOf[stepIdx])
+                        val asksCode = VaultRepository.splitOrdinal(step.fieldType).first == "otp" && step.customValue == ASK_ME
+                        val valToFill = if (asksCode) {
+                            updateStatus("Waiting for the verification code...")
+                            Log.d(TAG, "field step ${stepIdx + 1}: asking the person for the verification code")
+                            awaitOtp(step.displayLabel) ?: run {
+                                updateStatus("No verification code entered: stopped.")
+                                stopAutomation()
+                                return
+                            }
+                        } else mirrored ?: resolveFieldValue(step, activeProfile, defaultProfile, slotOf[stepIdx])
                         updateStatus("Filling ${step.displayLabel}" + (if (slotOf[stepIdx].isNotBlank()) " [${slotOf[stepIdx]}]" else "") + "...")
                         Log.d(TAG, "field step ${stepIdx + 1}: type=${step.fieldType} slot=${slotOf[stepIdx]} value=$valToFill")
                         if (config.humanize) delay(Random.nextLong(500, 3000))
@@ -1716,6 +1757,12 @@ object AutomationEngine {
         try {
             val obj = JSONObject(json)
             val kindRaw = obj.optString("kind", "Field")
+            if (kindRaw.equals("pending", ignoreCase = true)) {
+                if (obj.optBoolean("clear", false)) pendingDdFid = ""
+                else { pendingDdFid = sanitizeString(obj.optString("fid", ""), 60); pendingDdType = sanitizeString(obj.optString("type", ""), 30); pendingDdAt = System.currentTimeMillis() }
+                ackRecorder(seq, true, "pending")
+                return
+            }
             // the person picked an option in a recorded drop-down AFTER tapping it: remember what was chosen
             if (kindRaw.equals("update", ignoreCase = true) && obj.optString("op") == "choice") {
                 val fh = sanitizeString(obj.optString("frameHost", ""), 120)
@@ -1735,7 +1782,7 @@ object AutomationEngine {
                     if (it.id != target.id) it
                     else if (it.fieldType == "choice") it.copy(buttonLabel = chosen)
                     else it.copy(kind = StepKind.Field, fieldType = "choice", buttonLabel = chosen, verified = true,
-                        displayLabel = sanitizeString("Choose " + choiceLabel(obj, chosen), 100))
+                        displayLabel = sanitizeString("Choose " + choiceFieldName(it, obj, chosen), 100))
                 }
                 ackRecorder(seq, true, "choice: $chosen")
                 return
@@ -1870,6 +1917,8 @@ object AutomationEngine {
                 index = obj.optInt("index", -1),
                 buttonLabel = if (canonicalType == "choice") chosenNow else sanitizeString(obj.optString("buttonLabel"), 100),
                 verified = stepKind != StepKind.Field || canonicalType.isNotBlank(),
+                // a verification code only exists after the form was submitted: it is asked for during the run
+                customValue = if (stepKind == StepKind.Field && canonicalType == "otp") ASK_ME else "",
             )
             // A radio group is ONE decision: tapping Male, then Female, then Other replaces the step instead of adding three.
             if (obj.optString("domType").equals("radio", true) && name.isNotBlank()) {
@@ -1890,6 +1939,20 @@ object AutomationEngine {
             Log.e(TAG, "onRecorderElementCaptured parse fail: ${e.message}")
             ackRecorder(seq, false, "error: ${e.message}")
         }
+    }
+
+    /** The NAME of the field a choice belongs to ("Country", "State"), never the value it currently shows ("India", "Select State"). */
+    private fun choiceFieldName(step: RecordedStep, obj: JSONObject, chosen: String): String {
+        val base = VaultRepository.splitOrdinal(step.fieldType.lowercase()).first
+        val byType = mapOf("country" to "Country", "countrycode" to "Country Code", "state" to "State", "city" to "City", "currency" to "Currency",
+            "gender" to "Gender", "dobyear" to "Year", "dobmonth" to "Month", "dobday" to "Day")[base]
+        if (byType != null) return byType
+        val old = step.displayLabel.removePrefix("Choose ").removeSuffix(" Input").trim()
+        fun clean(x: String) = x.replace(Regex("^(select|choose|pick)\\s+", RegexOption.IGNORE_CASE), "").trim()
+        val cand = clean(choiceLabel(obj, chosen))
+        if (cand.isNotBlank() && cand != "dropdown" && !cand.equals(chosen, true)) return cand
+        val o = clean(old)
+        return if (o.isNotBlank() && !o.equals(chosen, true) && o != "Element" && o != "Button") o else "dropdown"
     }
 
     /** "Expertise Beginner Intermediate Expert" (a drop-down's whole text) -> "Expertise". */

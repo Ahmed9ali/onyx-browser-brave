@@ -34,6 +34,10 @@ class AutomationBridge(
         handler.post { onStepSettledCallback(json, tabId) }
     }
 
+    /** The recorder of a freshly loaded page asks which dropdown was opened on the page before (its list may be a page of its own). */
+    @JavascriptInterface
+    fun pendingDropdown(): String = AutomationEngine.pendingDropdownJson()
+
     @JavascriptInterface
     fun onElementRecorded(json: String) {
         handler.post { onElementRecordedCallback(json, tabId) }

@@ -142,6 +142,7 @@
   // (3+ repeated short rows, no form fields) owns every tap inside it: the row, its search box, an index letter. Those taps are never steps.
   // The rows are counted as the largest group of repeated visible siblings (no class names). The control keeps ONE field id (FIDMAP):
   // opening it again re-uses that id, so the engine never makes a second step.
+  const MAX_CHOICE = 10;   // a list of this many values or fewer (all visible, no search box) becomes a choice
   const FIDMAP = new WeakMap();
   let PD = null, PDX = null;
   const PD_KEY = "__ddgPendingDropdown";
@@ -162,24 +163,27 @@
     } catch (_) {}
     return el;
   }
-  // the largest group of repeated, visible, short-text siblings inside root
+  // the largest group of repeated, visible, short-text elements inside root: rows are counted across letter sections, a one-letter
+  // A-Z index is never the list
   function rowGroup(root) {
     let best = [];
     try {
-      const all = root.querySelectorAll("*"); let seen = 0;
-      const parents = [root];
-      for (let i = 0; i < all.length && i < 4000; i++) if (all[i].children.length >= 3) parents.push(all[i]);
-      for (let i = 0; i < parents.length && seen < 800; i++) {
-        const par = parents[i], groups = {};
-        for (let k = 0; k < par.children.length && k < 600; k++) {
-          const c = par.children[k]; seen++;
-          const tx = (c.innerText || c.textContent || "").replace(/\s+/g, " ").trim();
-          if (!tx || tx.length > 90) continue;
-          if (/^(INPUT|TEXTAREA|SCRIPT|STYLE|HR|BR|SVG|IMG)$/i.test(c.tagName)) continue;
-          const key = c.tagName + "." + String(c.getAttribute("role") || "") + "." + String((typeof c.className === "string" ? c.className : "").split(/\s+/)[0] || "");
-          (groups[key] = groups[key] || []).push(c);
-        }
-        for (const key in groups) if (groups[key].length > best.length) best = groups[key];
+      const all = root.querySelectorAll("*"), groups = {};
+      for (let i = 0; i < all.length && i < 5000; i++) {
+        const c = all[i];
+        if (/^(INPUT|TEXTAREA|SCRIPT|STYLE|HR|BR|SVG|PATH|IMG|I)$/i.test(c.tagName)) continue;
+        if (c.children.length > 3) continue;                                  // a container, not a row
+        const tx = (c.innerText || c.textContent || "").replace(/\s+/g, " ").trim();
+        if (!tx || tx.length > 90) continue;
+        if (/^[A-Za-z#一-鿿]$/.test(tx)) continue;                  // index letters / single glyphs
+        const par = c.parentElement ? c.parentElement.tagName : "";
+        const key = c.tagName + "." + String(c.getAttribute("role") || "") + "." + String((typeof c.className === "string" ? c.className : "").split(/\s+/)[0] || "") + "." + par;
+        (groups[key] = groups[key] || []).push(c);
+      }
+      for (const key in groups) {
+        // a row and the label inside it count once: keep the outermost elements
+        const arr = groups[key].filter(function (x) { return !groups[key].some(function (y) { return y !== x && y.contains(x); }); });
+        if (arr.length > best.length) best = arr;
       }
       best = best.filter(pdVisible);
     } catch (_) {}
@@ -188,7 +192,7 @@
   function pdScrolls(root, rows) {
     try {
       let q = rows.length ? rows[0].parentElement : root;
-      for (let d = 0; q && d < 6; d++, q = q.parentElement) {
+      for (let d = 0; q && d < 8; d++, q = q.parentElement) {
         const oy = getComputedStyle(q).overflowY;
         if (/(auto|scroll)/.test(oy) && q.scrollHeight > q.clientHeight + 6) return true;
         if (q === root) break;
@@ -207,31 +211,89 @@
     let n = 0; for (let i = 0; i < rows.length; i++) { const a = rows[i].closest && rows[i].closest("a[href]") || rows[i].querySelector("a[href]"); if (a && !/^(#|javascript:)/i.test(a.getAttribute("href") || "#")) n++; }
     return rows.length > 0 && n / rows.length >= 0.5;
   }
-  // a popup qualifies when it is a list of short values and not a form
-  function pdPopupInfo(root) {
+  const PD_TYPES = /^(countryCode|country|state|city|currency|choice)$/;
+  // a popup qualifies when it is a list of short values and not a form. Every rejection says why in the log.
+  function pdPopupInfo(root, quiet) {
+    const why = function (m) { if (!quiet) log("POPUP rejected (" + m + "): <" + String(root.tagName || "").toLowerCase() + " class=" + String(root.className || "").slice(0, 40) + ">"); return null; };
     try {
-      if (!pdVisible(root) || (PD && (root === PD.host || root.contains(PD.host)))) return null;
-      if (root.querySelector("input[type='password'],input[type='email'],input[type='tel'],textarea,form")) return null;
+      if (!pdVisible(root)) return why("not visible");
+      if (PD && (root === PD.host || root.contains(PD.host))) return why("contains the opener");
+      if (root.querySelector("input[type='password'],input[type='email'],input[type='tel'],textarea,form")) return why("has form fields");
       const rows = rowGroup(root);
-      if (rows.length < 3) return null;
+      if (rows.length < 2) return why("fewer than 2 rows (" + rows.length + ")");
+      if (rows.length === 2 && !(PD && (PD_TYPES.test(String(PD.type || "")) || pickerish(PD.el, PD.type)))) return why("2 rows but the opener is not a drop-down");
+      if (rows.length === 2 && rows.every(function (r) { return r.tagName === "BUTTON"; })) return why("2 buttons (a dialog)");
       let tl = 0; rows.forEach(function (r) { tl += (r.innerText || r.textContent || "").trim().length; });
-      if (tl / rows.length > 45) return null;
-      if (pdLinky(rows)) return null;
+      if (tl / rows.length > 60) return why("rows are long text (" + Math.round(tl / rows.length) + ")");
+      if (pdLinky(rows)) return why("rows are links");
       return { root: root, rows: rows, scroll: pdScrolls(root, rows), search: pdSearchIn(root, PD && PD.host) };
-    } catch (_) { return null; }
+    } catch (e) { return why("error " + e); }
   }
+  // is el inside a popup of the pending dropdown? (watched additions first, then the ancestors that look like a floating list)
   function pdFind(el) {
     if (!PD || !el) return null;
     if (Date.now() - PD.at > 45000) { pdStop(); return null; }
     for (const root of PD.popups) {
-      if (root.contains(el) || root === el) { const inf = pdPopupInfo(root); if (inf) return inf; }
+      if (root.contains(el) || root === el) { const inf = pdPopupInfo(root, true); if (inf) return inf; }
     }
+    try {
+      // the menu was already open (or built before we looked): climb from the tapped element to the smallest floating list
+      let q = el, d = 0;
+      for (; q && q !== document.body && d < 10; d++, q = q.parentElement) {
+        if (q === PD.host || q.contains(PD.host)) break;
+        const inf0 = pdPopupInfo(q, true);
+        if (!inf0) continue;
+        let floating = /(listbox|menu|dialog)/i.test(String(q.getAttribute("role") || ""));
+        for (let u = q, k = 0; !floating && u && u !== document.body && k < 4; k++, u = u.parentElement) {
+          const pos = getComputedStyle(u).position; if (pos === "fixed" || pos === "absolute" || pos === "sticky") floating = true;
+        }
+        if (floating) { PD.popups.add(q); pdOnPopup(inf0); return inf0; }
+      }
+    } catch (_) {}
     return null;
   }
-  function pdStop() { try { if (PD && PD.obs) PD.obs.disconnect(); } catch (_) {} PD = null; try { sessionStorage.removeItem(PD_KEY); } catch (_) {} }
+  // the popup showed up: a control that shows "+NN" beside a phone box and opens a long list is the country-code picker; no row tap needed
+  function pdOnPopup(inf) {
+    if (!PD || PD.seen) return;
+    PD.seen = true;
+    log("POPUP detected: rows=" + inf.rows.length + " scroll=" + inf.scroll + " search=" + inf.search + " opener=<" + String(PD.el.tagName || "").toLowerCase() + " class=" + String(PD.el.className || "").slice(0, 40) + "> text=\"" + PD.openerText + "\" type=" + PD.type);
+    try {
+      if (PD_TYPES.test(String(PD.type || "")) || PD.retyped) return;
+      const ot = PD.openerText || "";
+      const long = inf.rows.length > MAX_CHOICE || inf.scroll || inf.search;
+      if (long && (/\+\s?\d{1,4}\)?\s*$/.test(ot) || /^(?:\S{0,4}\s)?\+\s?\d{1,4}\b/.test(ot)) && (nearPhoneInput(PD.ctlEl || PD.el) || nearPhoneInput(PD.el))) {
+        PD.retyped = true;
+        const upd = { kind: "Update", op: "retype", fid: PD.fid, fieldType: "countryCode", cssSelector: PD.css, xpath: PD.xpath, frameHost: PD.frameHost, frameDepth: PD.frameDepth, seq: ++S.seq };
+        S.pending.set(upd.seq, { el: PD.el, label: "retype countryCode" }); sendToBridge(upd, PD.el);
+        log("POPUP: opener shows " + ot + " beside a phone box -> country code");
+      }
+    } catch (_) {}
+  }
+  function pdScan() {
+    // popups already on screen (the menu opened on the finger-down, before the tap was processed)
+    if (!PD) return;
+    try {
+      const cands = document.querySelectorAll("[role=listbox],[role=menu],[class*='menu' i],[class*='option' i],[class*='dropdown' i],[class*='popup' i],[class*='sheet' i],[class*='picker' i],[class*='list' i]");
+      for (let i = 0; i < cands.length && i < 300; i++) {
+        const c = cands[i];
+        if (c === PD.host || c.contains(PD.host) || PD.popups.has(c)) continue;
+        const inf = pdPopupInfo(c, true);
+        if (inf) { PD.popups.add(c); pdOnPopup(inf); break; }
+      }
+    } catch (_) {}
+  }
+  function pdStop() {
+    try { if (PD && PD.obs) PD.obs.disconnect(); } catch (_) {}
+    try { if (PD && PD.timers) PD.timers.forEach(clearTimeout); } catch (_) {}
+    if (PD && PD.sent) { try { sendToBridge({ kind: "Pending", clear: true, seq: ++S.seq }, PD.el); } catch (_) {} }
+    PD = null; try { sessionStorage.removeItem(PD_KEY); } catch (_) {}
+  }
   function pdStart(control, host, fid, type, openerText, css) {
     pdStop();
-    PD = { el: control, host: host, fid: fid, type: type, at: Date.now(), popups: new Set(), obs: null, openerText: openerText || "" };
+    // a new dropdown tap resets every older picker memory (an old path must never consume this dropdown's pick)
+    lastChoiceEl = null; lastPickerEl = null; lastOpener = null;
+    PD = { el: control, host: host, fid: fid, type: type, at: Date.now(), popups: new Set(), obs: null, openerText: openerText || "", timers: [], seen: false, sent: false };
+    log("PD start: <" + String(control.tagName || "").toLowerCase() + " class=" + String(control.className || "").slice(0, 40) + "> text=\"" + (openerText || "") + "\" type=" + type);
     try {
       PD.obs = new MutationObserver(function (muts) {
         for (let i = 0; i < muts.length && i < 200; i++) {
@@ -242,9 +304,14 @@
       });
       PD.obs.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class", "hidden", "aria-hidden", "aria-expanded"] });
     } catch (_) {}
+    [120, 450, 1100, 2200].forEach(function (ms) { PD.timers.push(setTimeout(function () { try { if (PD && PD.fid === fid) pdScan(); } catch (_) {} }, ms)); });
     try { sessionStorage.setItem(PD_KEY, JSON.stringify({ fid: fid, type: type, at: Date.now(), css: css || "", url: location.href })); } catch (_) {}
+    // the page may be replaced by the list (nerdwallet): the engine keeps the pending dropdown across the navigation
+    if (IS_TOP) { try { PD.sent = true; sendToBridge({ kind: "Pending", fid: fid, type: type, seq: ++S.seq }, control); } catch (_) {} }
   }
   try { const j0 = JSON.parse(sessionStorage.getItem(PD_KEY) || "null"); if (j0 && Date.now() - j0.at < 45000) PDX = j0; } catch (_) {}
+  try { const bj = g.AutomationBridge && g.AutomationBridge.pendingDropdown && g.AutomationBridge.pendingDropdown(); if (bj) { const j2 = JSON.parse(bj); if (j2 && j2.fid) PDX = j2; } } catch (_) {}
+  try { const j1 = g.__ddgPDX; if (j1 && j1.fid && Date.now() - j1.at < 45000) PDX = j1; } catch (_) {}
   let lastTextCap = null;   // v35: the last text box recorded (a year list's search box)
   let lastChoiceEl = null, lastChoiceAt = 0;   // v31: custom drop-down recorded as a "choice" step
   let lastWheelCol = null, lastWheelAt = 0;
@@ -912,7 +979,27 @@
     } catch (_) {}
     return "";
   }
+  // a verification code drawn as 4-8 same-size boxes in one row (maxlength=1 ...), or one input that says it is a one-time code
+  function otpBoxes(el) {
+    try {
+      if (!el || el.tagName !== "INPUT") return null;
+      const okType = function (x) { return /^(text|tel|number|password|)$/.test(String(x.type || "text").toLowerCase()); };
+      if (!okType(el)) return null;
+      for (let q = el.parentElement, d = 0; q && q !== document.body && d < 4; d++, q = q.parentElement) {
+        const ins = Array.prototype.filter.call(q.querySelectorAll("input"), function (x) { return okType(x) && pdVisible(x); });
+        if (ins.length > 8) break;
+        if (ins.length < 4 || ins.indexOf(el) < 0) continue;
+        const r0 = el.getBoundingClientRect();
+        const same = ins.every(function (x) { const r = x.getBoundingClientRect(); return Math.abs(r.width - r0.width) < 6 && Math.abs(r.height - r0.height) < 6 && Math.abs(r.top - r0.top) < 8; });
+        if (!same) continue;
+        const hint = ins.every(function (x) { return x.maxLength === 1; }) || ins.every(function (x) { return /numeric|decimal|tel/.test(String(x.inputMode || "")) || /one-time-code/.test(String(x.autocomplete || "")); });
+        if (hint) return { boxes: ins, container: q };
+      }
+    } catch (_) {}
+    return null;
+  }
   function classify(el) {
+    try { if (otpBoxes(el) || (el.tagName === "INPUT" && /one-time-code/.test(String(el.autocomplete || el.getAttribute("autocomplete") || "")))) return "otp"; } catch (_) {}
     { const sl = searchListDateType(el); if (sl) return sl; }
     const tag = (el.tagName || "").toLowerCase();
     // v36: a link that leaves the page (a search result "Age Calculator - Birthday...") is a click, whatever words its text holds
@@ -1566,6 +1653,11 @@
           PDX = null; try { sessionStorage.removeItem(PD_KEY); } catch (_) {}
         }
       }
+      if (!wheel && PD && now - PD.at < 25000 && isTextField(actual) && actual !== PD.el && !PD.host.contains(actual) && !(PD.el.contains && PD.el.contains(actual)) &&
+          /search|搜索|查找|国家|地区|区号|country|region|area|nation|find|filter/i.test((actual.getAttribute("placeholder") || "") + " " + (actual.getAttribute("aria-label") || "") + " " + (actual.getAttribute("name") || "") + " " + (actual.type || ""))) {
+        log("PD: search box of the pending dropdown consumed (" + String(actual.getAttribute("placeholder") || "").slice(0, 30) + ")");
+        ignore("IGNORED (" + src + "): search box of the dropdown list", actual); return;
+      }
       if (!wheel && PD) {
         const tapEl = path[0] || actual;
         const inf = pdFind(tapEl) || pdFind(actual);
@@ -1577,7 +1669,7 @@
             const base = { kind: "Update", fid: o.fid, cssSelector: o.css, xpath: o.xpath, frameHost: o.frameHost, frameDepth: o.frameDepth };
             if (rowEl) {
               const txt = (rowEl.innerText || rowEl.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
-              const small = inf.rows.length >= 2 && inf.rows.length <= 9 && !inf.scroll && !inf.search && !inf.rows.every(dateRow);
+              const small = inf.rows.length >= 2 && inf.rows.length <= MAX_CHOICE && !inf.scroll && !inf.search && !inf.rows.every(dateRow);
               if (small && txt && ["dob", "dobYear", "dobMonth", "dobDay"].indexOf(o.type) === -1) {
                 const upd = Object.assign({ op: "choice", makeChoice: true, displayLabel: o.displayLabel, label: o.displayLabel, ariaLabel: o.ariaLabel, placeholder: o.placeholder, chosen: txt, seq: ++S.seq }, base);
                 S.pending.set(upd.seq, { el: o.el, label: "choice " + txt }); sendToBridge(upd, o.el);
@@ -1616,11 +1708,11 @@
             const scrolls = lastRowsScroll;
             const txt = typed ? "" : (actual.innerText || actual.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
             const base = { kind: "Update", fid: o.fid, cssSelector: o.css, xpath: o.xpath, frameHost: o.frameHost, frameDepth: o.frameDepth };
-            if (!typed && txt && rows.length >= 2 && rows.length <= 9 && !scrolls && !lastRowsSearch && !rows.every(dateRow)) {
+            if (!typed && txt && rows.length >= 2 && rows.length <= MAX_CHOICE && !scrolls && !lastRowsSearch && !rows.every(dateRow)) {
               const upd = Object.assign({ op: "choice", makeChoice: true, displayLabel: o.displayLabel, label: o.displayLabel, ariaLabel: o.ariaLabel, placeholder: o.placeholder, chosen: txt, seq: ++S.seq }, base);
               S.pending.set(upd.seq, { el: o.el, label: "choice " + txt }); sendToBridge(upd, o.el);
               o.done = true; lastOpener = null;   // picked: the list is closed; a second tap on the picker re-arms it (lastOpenerMem)
-            } else if (rows.length > 9 || scrolls || lastRowsSearch) {
+            } else if (rows.length > MAX_CHOICE || scrolls || lastRowsSearch) {
               if (["countryCode", "country", "currency", "state", "city"].indexOf(o.type) === -1) {
                 const ot = String(o.el.innerText || o.el.textContent || "").replace(/\s+/g, " ").trim();
                 const rt = (/\+\s?\d{1,4}\)?\s*$/.test(ot) || /^(?:\S{0,4}\s)?\+\s?\d{1,4}\b/.test(ot)) && nearPhoneInput(o.el) ? "countryCode" : "";
@@ -1719,9 +1811,10 @@
           const o = sel.options[sel.selectedIndex]; return o ? (o.text || o.label || o.value || "").replace(/\s+/g, " ").trim().slice(0, 90) : "";
         } catch (_) { return ""; }
       };
-      const ddKey = wheel ? actual : dropdownKey(actual);
-      const ddKnown = !wheel && !isDatePart && (tag === "select" || /^(countryCode|country|state|city|currency)$/.test(String(inferredType || ""))) &&
-        (!isTextField(actual) || !!selectHostOf(actual) || actual.readOnly || inferredType === "countryCode");
+      const otpG = wheel ? null : otpBoxes(actual);
+      const ddKey = otpG ? otpG.container : (wheel ? actual : dropdownKey(actual));
+      const ddKnown = !wheel && !isDatePart && (!!otpG || tag === "select" || /^(countryCode|country|state|city|currency)$/.test(String(inferredType || ""))) &&
+        (!isTextField(actual) || !!otpG || !!selectHostOf(actual) || actual.readOnly || inferredType === "countryCode");
       const fidNow = FIDMAP.get(ddKey) || (FID_BASE + "-" + (++fidCounter));
       if (ddKnown && !FIDMAP.has(ddKey)) FIDMAP.set(ddKey, fidNow);
       const payload = {
@@ -1769,7 +1862,7 @@
         const realLink0 = !!(actual.closest && actual.closest("a[href]") && !/^(#|javascript:)/i.test(actual.closest("a[href]").getAttribute("href") || "#"));
         const hostEl0 = selectHostOf(actual);
         const okText = !isTextField(actual) || !!hostEl0 || actual.readOnly || actual.getAttribute("inputmode") === "none" || inferredType === "countryCode";
-        if (!wheel && !isDatePart && tag !== "select" && !realLink0 && okText && !(NAV_RX.test(sig0) && !/combobox|listbox/i.test(String(actual.getAttribute("role") || "") + String(actual.getAttribute("aria-haspopup") || ""))) &&
+        if (!wheel && !isDatePart && tag !== "select" && (!realLink0 || /^(countryCode|country|state|city|currency)$/.test(String(inferredType || ""))) && okText && !(NAV_RX.test(sig0) && !/combobox|listbox/i.test(String(actual.getAttribute("role") || "") + String(actual.getAttribute("aria-haspopup") || ""))) &&
             !/^(checkbox|radio|submit|reset|image|file|range|color)$/.test(type)) {
           let ctl = "", ctlEl = actual;
           for (let q = actual, d = 0; q && d < 4 && q !== document.body; d++, q = q.parentElement) {
@@ -1832,7 +1925,7 @@
           try {
             if (armed) return;
             const rows = openRowTexts(opener2);
-            if (rows.length >= 2 && rows.length <= 9 && !lastRowsScroll && !lastRowsSearch && !rows.every(dateRow)) {
+            if (rows.length >= 2 && rows.length <= MAX_CHOICE && !lastRowsScroll && !lastRowsSearch && !rows.every(dateRow)) {
               armed = true;
               lastPickerEl = opener2; lastPickerAt = Date.now(); lastChoiceEl = opener2; lastChoiceAt = Date.now();
               const t0 = chosenNow(opener2); let last = t0, stable = 0, ticks = 0, sent = false;
@@ -1862,10 +1955,14 @@
       if (!wheel && !isChoice && tag === "select" && inferredType !== "text" && inferredType !== "unknown") {
         try {
           const opts = Array.prototype.filter.call(actual.options || [], function (o) { return String(o.text || o.label || "").trim() && !/^(select|choose|please|--|—)/i.test(String(o.text || "").trim()) && o.value !== ""; });
-          if (opts.length >= 1 && opts.length <= 9) {
-            const sel0 = actual, onPick2 = function () {
+          if (opts.length >= 1 && opts.length <= MAX_CHOICE) {
+            const sel0 = actual; let lastSentPick = "";
+            const onPick2 = function () {
               try {
                 const t = chosenNow(sel0); if (!t) return;
+                const ob = sel0.options && sel0.options[sel0.selectedIndex];
+                if (ob && (ob.value === "" || /^(select|choose|please|--|—)/i.test(String(ob.text || "").trim())) && !sel0.dataset.__ddgPicked) return;
+                if (t === lastSentPick) return; lastSentPick = t; sel0.dataset.__ddgPicked = "1";
                 const upd = { kind: "Update", op: "choice", fid: payload.fid, makeChoice: true, displayLabel: payload.displayLabel, label: payload.displayLabel, ariaLabel: payload.ariaLabel, placeholder: payload.placeholder,
                   cssSelector: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth, chosen: t, seq: ++S.seq };
                 S.pending.set(upd.seq, { el: sel0, label: "choice " + t });
@@ -1873,8 +1970,12 @@
                 if (lastOpenerMem && lastOpenerMem.el === sel0) { lastOpenerMem.done = true; lastOpenerMem.at = Date.now(); }
               } catch (_) {}
             };
-            sel0.addEventListener("change", onPick2);
-            setTimeout(function () { try { sel0.removeEventListener("change", onPick2); } catch (_) {} }, 120000);
+            // the native list is Android's own dialog: picking the value that was already selected fires no "change", so closing it
+            // (blur / the window getting focus back) counts too
+            const onWinFocus = function () { setTimeout(onPick2, 250); };
+            sel0.addEventListener("change", onPick2); sel0.addEventListener("input", onPick2); sel0.addEventListener("blur", onPick2);
+            window.addEventListener("focus", onWinFocus);
+            setTimeout(function () { try { sel0.removeEventListener("change", onPick2); sel0.removeEventListener("input", onPick2); sel0.removeEventListener("blur", onPick2); window.removeEventListener("focus", onWinFocus); } catch (_) {} }, 120000);
           }
         } catch (_) {}
       }
@@ -1967,8 +2068,8 @@
           const p = S.pending.get(d.localId);
           S.pending.delete(d.localId);
           const label = p ? p.label : "";
-          if (d.ok) toast("\u2713 Recorded " + (d.msg || "") + (label ? ": " + label : ""), "#10B981", p && p.el);
-          else toast("\u2717 Not recorded: " + d.msg, "#DC2626", p && p.el);
+          if (d.ok) { if (!/^pending/.test(String(d.msg || ""))) toast("\u2713 Recorded " + (d.msg || "") + (label ? ": " + label : ""), "#10B981", p && p.el); }
+          else if (!/^same dropdown/.test(String(d.msg || ""))) toast("\u2717 Not recorded: " + d.msg, "#DC2626", p && p.el);
         } else if (d.__ddgRec === "ctl") {
           if (d.cmd === "pause") { S.isPaused = true; restoreKeyboard(); }
           else if (d.cmd === "resume") S.isPaused = false;
@@ -2158,8 +2259,8 @@
         try { p.src.postMessage({ __ddgRec: "ack", localId: p.localId, ok: !!ok, msg: msg }, "*"); } catch (_) {}
         return;
       }
-      if (ok) toast("\u2713 Recorded " + (msg || "") + (label ? ": " + label : ""), "#10B981", p && p.el);
-      else toast("\u2717 Not recorded: " + msg, "#DC2626", p && p.el);
+      if (ok) { if (!/^pending/.test(String(msg || ""))) toast("\u2713 Recorded " + (msg || "") + (label ? ": " + label : ""), "#10B981", p && p.el); }
+      else if (!/^same dropdown/.test(String(msg || ""))) toast("\u2717 Not recorded: " + msg, "#DC2626", p && p.el);
     };
     g.__automationRecorderHealth = function () {
       return JSON.stringify({

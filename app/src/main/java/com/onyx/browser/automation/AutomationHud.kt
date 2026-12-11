@@ -528,6 +528,20 @@ private fun HudRunningPanel() {
                 Spacer(Modifier.height(6.dp))
                 DdgSecondaryButton(text = "Stop Automation", onClick = { AutomationEngine.stopAutomation() })
             }
+            AutomationState.FILLING -> if (AutomationEngine.hudOtpPrompt != null) {
+                var code by remember { mutableStateOf("") }
+                Text("Enter the verification code you received. The run continues when you tap Continue.", fontFamily = VarelaRound, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(value = code, onValueChange = { code = it.filter { c -> c.isLetterOrDigit() }.take(12) }, singleLine = true,
+                    label = { Text("Verification code") }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(6.dp))
+                DdgPrimaryButton(text = "Continue", onClick = { AutomationEngine.submitOtp(code) })
+                Spacer(Modifier.height(6.dp))
+                DdgSecondaryButton(text = "Stop Automation", onClick = { AutomationEngine.cancelOtp() })
+            } else Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DdgSecondaryButton(text = "Pause", onClick = { AutomationEngine.pauseAutomation() }, modifier = Modifier.weight(1f))
+                DdgSecondaryButton(text = "Stop", onClick = { AutomationEngine.stopAutomation() }, modifier = Modifier.weight(1f))
+            }
             AutomationState.WAITING_DATA_EXHAUSTED -> {
                 Text(
                     text = "All selected recurring groups finished! Repeat with the same data or add new profiles?", 

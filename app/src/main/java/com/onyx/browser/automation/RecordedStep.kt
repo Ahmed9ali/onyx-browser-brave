@@ -151,6 +151,7 @@ object FieldTypeMapper {
 
     fun fieldRowLabel(canonical: String, fallback: String): String = when {
         canonical == "termscheckbox" -> "Terms Checkbox"
+        canonical == "otp" -> "Verification Code"
         canonical == "checkbox" -> if (fallback.isNotBlank()) "$fallback Checkbox" else "Checkbox"
         canonical.isNotBlank() -> "${displayLabel(canonical)} Input"
         fallback.isNotBlank() -> fallback
