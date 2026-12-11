@@ -124,13 +124,32 @@
       return !!selectHostOf(el) || (typeof isCustomSelectLike === "function" && isCustomSelectLike(el));
     } catch (_) { return false; }
   }
+  // a control that can open a list: a picker type, aria hints, readonly box, a chevron, or a select-like class. Plain text boxes / buttons: no.
+  function pdSignal(el, type) {
+    try {
+      if (/^(countryCode|country|state|city|currency|gender)$/.test(String(type || ""))) return true;
+      if (el.readOnly || el.getAttribute("role") === "combobox" || /^(listbox|true|menu|dialog|grid)$/i.test(el.getAttribute("aria-haspopup") || "") || el.hasAttribute("aria-expanded") || el.getAttribute("aria-controls")) return true;
+      for (let q = el, d = 0; q && d < 4 && q !== document.body; d++, q = q.parentElement) {
+        const c = String((q.className && q.className.baseVal != null ? q.className.baseVal : q.className) || "").replace(/form-control\S*/gi, "");
+        if (/select|combobox|dropdown|picker|chevron|caret|arrow|__control|css-[a-z0-9]+-control/i.test(c)) return true;
+        if (q.querySelector && q.querySelector("[class*='chevron' i],[class*='caret' i],[class*='arrow' i],[class*='dropdown' i]")) return true;
+      }
+    } catch (_) {}
+    return false;
+  }
   function selectHostOf(el) {
     try {
-      if (!el || !/^(INPUT|TEXTAREA)$/.test(el.tagName)) return null;
+      if (!el || el.tagName !== "INPUT") return null;   // a textarea is never a drop-down
       if (el.type === "password" || el.type === "email" || el.type === "tel" || el.type === "number") return null;
       const par = el.parentElement;
-      let h = par && par.closest ? par.closest("[class*='control' i],[class*='select' i],[class*='combobox' i],[role=combobox]") : null;
-      if (h && h !== el && (el.readOnly || el.getAttribute("role") === "combobox" || /select|control|combobox/i.test(String(h.className || "")))) return h;
+      // "form-control" (Bootstrap) is on every ordinary box: it is NOT a drop-down signal
+      const clsOf = function (n) { return String((n && n.className && n.className.baseVal != null ? n.className.baseVal : n && n.className) || "").replace(/form-control\S*/gi, ""); };
+      let h = par && par.closest ? par.closest("[class*='__control'],[class*='-control' i],[class*='select' i],[class*='combobox' i],[role=combobox]") : null;
+      while (h && h !== el && !/__control|css-[a-z0-9]+-control|select|combobox|dropdown|picker/i.test(clsOf(h)) && h.getAttribute("role") !== "combobox") {
+        h = h.parentElement && h.parentElement.closest ? h.parentElement.closest("[class*='__control'],[class*='-control' i],[class*='select' i],[class*='combobox' i],[role=combobox]") : null;
+      }
+      const sig = el.readOnly || el.getAttribute("role") === "combobox" || /^(list|both)$/.test(el.getAttribute("aria-autocomplete") || "") || /^(listbox|true|menu)$/.test(el.getAttribute("aria-haspopup") || "");
+      if (h && h !== el && (sig || /__control|css-[a-z0-9]+-control|select|combobox|dropdown|picker/i.test(clsOf(h)))) return h;
       // unknown class names: a combobox input is the small part of a wider box two levels up
       if (el.getAttribute("role") === "combobox" && par && par.parentElement) return par.parentElement;
     } catch (_) {}
@@ -158,6 +177,16 @@
   function dropdownKey(el) {
     try {
       const h = selectHostOf(el); if (h) return h;
+      // the flag, the "+NN" text and the chevron are ONE control: key by the widest wrapper that holds just them (no input, short "+NN" text)
+      if (!/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) {
+        let best = null;
+        for (let q = el, d = 0; q && d < 5 && q !== document.body; d++, q = q.parentElement) {
+          const tx = (q.innerText || q.textContent || "").replace(/\s+/g, " ").trim();
+          if (q.querySelector && q.querySelector("input,textarea,select")) break;
+          if (tx.length <= 14 && /\+\s?\d{1,4}(?!\d)/.test(tx)) best = q; else if (tx.length > 14) break;
+        }
+        if (best) return best;
+      }
       const c = el.closest && el.closest("[class*='select__control' i],[class*='-control' i]");
       if (c) return c;
     } catch (_) {}
@@ -200,8 +229,21 @@
     } catch (_) {}
     return false;
   }
+  // the popup is (nearly) the whole screen: a list that opened as a full page of the app
+  function pdCovers(q) {
+    try { const r = q.getBoundingClientRect(); return r.width * r.height >= 0.6 * innerWidth * innerHeight; } catch (_) { return false; }
+  }
+  const SEARCHY = /search|搜索|查找|国家|地区|find|filter|region|country/i;
   function pdSearchIn(root, host) {
     try {
+      // a full-page list: its search box may sit outside the rows' container, so the whole view is searched
+      if (pdCovers(root)) {
+        const all = document.querySelectorAll("input[type=search],input[type=text],input:not([type])");
+        for (let i = 0; i < all.length; i++) {
+          const x = all[i]; if (host && (host === x || host.contains(x))) continue;
+          if (pdVisible(x) && (x.type === "search" || SEARCHY.test((x.getAttribute("placeholder") || "") + " " + (x.getAttribute("aria-label") || "") + " " + (x.name || "")))) return true;
+        }
+      }
       const ins = root.querySelectorAll("input:not([type='hidden']):not([type='checkbox']):not([type='radio']):not([type='password'])");
       for (let i = 0; i < ins.length; i++) { const x = ins[i]; if (host && (host === x || host.contains(x))) continue; if (pdVisible(x)) return true; }
     } catch (_) {}
@@ -217,7 +259,8 @@
     const why = function (m) { if (!quiet) log("POPUP rejected (" + m + "): <" + String(root.tagName || "").toLowerCase() + " class=" + String(root.className || "").slice(0, 40) + ">"); return null; };
     try {
       if (!pdVisible(root)) return why("not visible");
-      if (PD && (root === PD.host || root.contains(PD.host))) return why("contains the opener");
+      // a full-page list replaces the view: its root may contain the (now hidden) opener
+      if (PD && (root === PD.host || (root.contains(PD.host) && pdVisible(PD.host)))) return why("contains the opener");
       if (root.querySelector("input[type='password'],input[type='email'],input[type='tel'],textarea,form")) return why("has form fields");
       const rows = rowGroup(root);
       if (rows.length < 2) return why("fewer than 2 rows (" + rows.length + ")");
@@ -226,7 +269,16 @@
       let tl = 0; rows.forEach(function (r) { tl += (r.innerText || r.textContent || "").trim().length; });
       if (tl / rows.length > 60) return why("rows are long text (" + Math.round(tl / rows.length) + ")");
       if (pdLinky(rows)) return why("rows are links");
-      return { root: root, rows: rows, scroll: pdScrolls(root, rows), search: pdSearchIn(root, PD && PD.host) };
+      // count EVERY row of the list (off-screen ones too): the children of the rows' parent, not only the rows on screen
+      let count = rows.length;
+      try { const par = rows[0].parentElement; if (par) { const sib = Array.prototype.filter.call(par.children, function (c) { return c.tagName === rows[0].tagName; }).length; if (sib > count) count = sib; } } catch (_) {}
+      // a row below / above the screen means the list scrolls; a view as big as the page that scrolls does too
+      let scroll = pdScrolls(root, rows);
+      try {
+        if (!scroll) scroll = rows.some(function (r) { const b = r.getBoundingClientRect(); return b.bottom > innerHeight + 4 || b.top < -4; });
+        if (!scroll && pdCovers(root)) scroll = document.documentElement.scrollHeight > innerHeight + 40 || document.body.scrollHeight > innerHeight + 40;
+      } catch (_) {}
+      return { root: root, rows: rows, count: count, scroll: scroll, search: pdSearchIn(root, PD && PD.host) };
     } catch (e) { return why("error " + e); }
   }
   // is el inside a popup of the pending dropdown? (watched additions first, then the ancestors that look like a floating list)
@@ -240,10 +292,10 @@
       // the menu was already open (or built before we looked): climb from the tapped element to the smallest floating list
       let q = el, d = 0;
       for (; q && q !== document.body && d < 10; d++, q = q.parentElement) {
-        if (q === PD.host || q.contains(PD.host)) break;
+        if (q === PD.host || (q.contains(PD.host) && pdVisible(PD.host))) break;
         const inf0 = pdPopupInfo(q, true);
         if (!inf0) continue;
-        let floating = /(listbox|menu|dialog)/i.test(String(q.getAttribute("role") || ""));
+        let floating = /(listbox|menu|dialog)/i.test(String(q.getAttribute("role") || "")) || pdCovers(q);
         for (let u = q, k = 0; !floating && u && u !== document.body && k < 4; k++, u = u.parentElement) {
           const pos = getComputedStyle(u).position; if (pos === "fixed" || pos === "absolute" || pos === "sticky") floating = true;
         }
@@ -256,11 +308,11 @@
   function pdOnPopup(inf) {
     if (!PD || PD.seen) return;
     PD.seen = true;
-    log("POPUP detected: rows=" + inf.rows.length + " scroll=" + inf.scroll + " search=" + inf.search + " opener=<" + String(PD.el.tagName || "").toLowerCase() + " class=" + String(PD.el.className || "").slice(0, 40) + "> text=\"" + PD.openerText + "\" type=" + PD.type);
+    log("POPUP detected: rows=" + inf.rows.length + " count=" + inf.count + " scroll=" + inf.scroll + " search=" + inf.search + " opener=<" + String(PD.el.tagName || "").toLowerCase() + " class=" + String(PD.el.className || "").slice(0, 40) + "> text=\"" + PD.openerText + "\" type=" + PD.type);
     try {
       if (PD_TYPES.test(String(PD.type || "")) || PD.retyped) return;
       const ot = PD.openerText || "";
-      const long = inf.rows.length > MAX_CHOICE || inf.scroll || inf.search;
+      const long = Math.max(inf.rows.length, inf.count || 0) > MAX_CHOICE || inf.scroll || inf.search;
       if (long && (/\+\s?\d{1,4}\)?\s*$/.test(ot) || /^(?:\S{0,4}\s)?\+\s?\d{1,4}\b/.test(ot)) && (nearPhoneInput(PD.ctlEl || PD.el) || nearPhoneInput(PD.el))) {
         PD.retyped = true;
         const upd = { kind: "Update", op: "retype", fid: PD.fid, fieldType: "countryCode", cssSelector: PD.css, xpath: PD.xpath, frameHost: PD.frameHost, frameDepth: PD.frameDepth, seq: ++S.seq };
@@ -276,11 +328,30 @@
       const cands = document.querySelectorAll("[role=listbox],[role=menu],[class*='menu' i],[class*='option' i],[class*='dropdown' i],[class*='popup' i],[class*='sheet' i],[class*='picker' i],[class*='list' i]");
       for (let i = 0; i < cands.length && i < 300; i++) {
         const c = cands[i];
-        if (c === PD.host || c.contains(PD.host) || PD.popups.has(c)) continue;
+        if (c === PD.host || (c.contains(PD.host) && pdVisible(PD.host)) || PD.popups.has(c)) continue;
         const inf = pdPopupInfo(c, true);
         if (inf) { PD.popups.add(c); pdOnPopup(inf); break; }
       }
     } catch (_) {}
+  }
+  // right after a pick the dropdown's popup is quarantined: its search box / focus is never a step
+  let lastPick = { t: 0, root: null };
+  function pdFloatRoot(el) {
+    try {
+      for (let q = el, d = 0; q && d < 10 && q !== document.body && q !== document.documentElement; d++, q = q.parentElement) {
+        const cs = getComputedStyle(q), pos = cs.position, role = String(q.getAttribute("role") || "");
+        if (pos === "fixed" || pos === "sticky" || pos === "absolute" || /^(dialog|listbox|menu)$/.test(role) || q.getAttribute("aria-modal") === "true") return q;
+      }
+    } catch (_) {}
+    return null;
+  }
+  // a floating sheet / dialog / overlay that holds a search box AND a list of repeated rows
+  function inSearchSheet(el) {
+    try {
+      const r = pdFloatRoot(el); if (!r) return null;
+      if (!r.querySelector("input[type=search],input[type=text],input:not([type]),[role=searchbox]")) return null;
+      return rowGroup(r).length >= 3 ? r : null;
+    } catch (_) { return null; }
   }
   function pdStop() {
     try { if (PD && PD.obs) PD.obs.disconnect(); } catch (_) {}
@@ -307,11 +378,16 @@
     [120, 450, 1100, 2200].forEach(function (ms) { PD.timers.push(setTimeout(function () { try { if (PD && PD.fid === fid) pdScan(); } catch (_) {} }, ms)); });
     try { sessionStorage.setItem(PD_KEY, JSON.stringify({ fid: fid, type: type, at: Date.now(), css: css || "", url: location.href })); } catch (_) {}
     // the page may be replaced by the list (nerdwallet): the engine keeps the pending dropdown across the navigation
-    if (IS_TOP) { try { PD.sent = true; sendToBridge({ kind: "Pending", fid: fid, type: type, seq: ++S.seq }, control); } catch (_) {} }
+    if (IS_TOP) { try { PD.sent = true; sendToBridge({ kind: "Pending", fid: fid, type: type, url: String(location.href).slice(0, 300), seq: ++S.seq }, control); log("Pending sent: fid=" + fid + " type=" + type); } catch (_) {} }
   }
-  try { const j0 = JSON.parse(sessionStorage.getItem(PD_KEY) || "null"); if (j0 && Date.now() - j0.at < 45000) PDX = j0; } catch (_) {}
-  try { const bj = g.AutomationBridge && g.AutomationBridge.pendingDropdown && g.AutomationBridge.pendingDropdown(); if (bj) { const j2 = JSON.parse(bj); if (j2 && j2.fid) PDX = j2; } } catch (_) {}
-  try { const j1 = g.__ddgPDX; if (j1 && j1.fid && Date.now() - j1.at < 45000) PDX = j1; } catch (_) {}
+  // restored only after a REAL navigation (another document or URL than the one that opened the dropdown)
+  try {
+    const j0 = JSON.parse(sessionStorage.getItem(PD_KEY) || "null");
+    if (j0 && Date.now() - j0.at < 45000 && j0.url && j0.url !== location.href && document.readyState === "loading") { PDX = j0; log("PDX restored from sessionStorage: fid=" + j0.fid + " type=" + j0.type + " opener=" + String(j0.url).slice(0, 80)); }
+    else if (j0) { sessionStorage.removeItem(PD_KEY); log("PDX dropped (same page, stale or fresh recording)"); }
+  } catch (_) {}
+  try { const bj = g.AutomationBridge && g.AutomationBridge.pendingDropdown && g.AutomationBridge.pendingDropdown(); if (bj) { const j2 = JSON.parse(bj); if (j2 && j2.fid && j2.url && j2.url !== location.href && document.readyState === "loading") { PDX = j2; log("PDX from the app: fid=" + j2.fid + " type=" + j2.type + " opener=" + String(j2.url).slice(0, 80)); } else log("PDX from the app ignored (same page or no url)"); } } catch (_) {}
+  try { const j1 = g.__ddgPDX; if (j1 && j1.fid && j1.url && j1.url !== location.href && document.readyState === "loading" && Date.now() - j1.at < 45000) PDX = j1; } catch (_) {}
   let lastTextCap = null;   // v35: the last text box recorded (a year list's search box)
   let lastChoiceEl = null, lastChoiceAt = 0;   // v31: custom drop-down recorded as a "choice" step
   let lastWheelCol = null, lastWheelAt = 0;
@@ -1144,6 +1220,19 @@
     if (!S.outbox.length && S.pumpTimer) { clearInterval(S.pumpTimer); S.pumpTimer = null; }
   }
 
+  // no ack within ~2.5 s: tell the person, and send the SAME payload (same fid) once more. The engine drops a fid it already stored, so this can never add a second step.
+  function watchAck(item, targetEl, resend) {
+    if (!item || item.seq == null) return;
+    setTimeout(function () {
+      try {
+        if (!S.pending.has(item.seq) || item.__retried) return;
+        item.__retried = true;
+        log("NO ACK for seq " + item.seq + " (" + (item.kind || "") + " " + (item.displayLabel || "") + "): sending it again");
+        toast("\u26A0 Not saved yet \u2014 retrying", "#DC2626", targetEl);
+        resend();
+      } catch (_) {}
+    }, 2500);
+  }
   function sendToBridge(item, targetEl) {
     if (!IS_TOP) {
       // child frame: hand the tap to the top page, which owns the queue Kotlin drains
@@ -1151,6 +1240,7 @@
       catch (e) { toast("\u26A0 cannot reach top page", "#DC2626", targetEl); return; }
       log("sent to top page from frame " + frameKey());
       toast("Captured \u2014 saving\u2026", "#D97706", targetEl);
+      watchAck(item, targetEl, function () { try { window.top.postMessage({ __ddgRec: "cap", payload: item }, "*"); } catch (_) {} });
       return;
     }
     if (S.outbox.length >= CFG.OUTBOX_MAX) {
@@ -1160,6 +1250,7 @@
     S.outbox.push(item);
     log("queued for native recorder (outbox=" + S.outbox.length + ")");
     toast("Captured \u2014 saving\u2026", "#D97706", targetEl);
+    watchAck(item, targetEl, function () { S.outbox.push(item); });
   }
 
   // ---- target resolution (walks the composed path, so open shadow DOM works) ----
@@ -1473,7 +1564,7 @@
 
     // v29: a caption / overlay / wrapper over a text box (floating labels): the step belongs to the one input inside
     try {
-      if (!/^(INPUT|TEXTAREA|SELECT|BUTTON|A|LABEL)$/.test(actual.tagName) && !actual.isContentEditable && !pdFind(actual)) {
+      if (!/^(INPUT|TEXTAREA|SELECT|BUTTON|A|LABEL)$/.test(actual.tagName) && !actual.isContentEditable && !pdFind(actual) && !inSearchSheet(actual)) {
         let w = actual;
         for (let d = 0; w && d < 3 && w !== document.body; d++, w = w.parentElement) {
           const ins = w.querySelectorAll("input:not([type='hidden']):not([type='checkbox']):not([type='radio']):not([type='submit']):not([type='button']),textarea");
@@ -1517,7 +1608,7 @@
       if (src === "focusin") {
         const ft = e.target;
         let inside = false;
-        if (ft && ft.getBoundingClientRect && Date.now() - lastTap.t < 2000) {
+        if (ft && ft.getBoundingClientRect && Date.now() - lastTap.t < 600) {
           const r = ft.getBoundingClientRect();
           inside = lastTap.x >= r.left - 8 && lastTap.x <= r.right + 8 && lastTap.y >= r.top - 8 && lastTap.y <= r.bottom + 8;
         }
@@ -1551,7 +1642,7 @@
       }
 
       // v29: a floating label / wrapper tapped instead of its input (Vinted "Email", "Username"): use the one input inside
-      if (actual && !wheel && !dialTrigger && !pdFind(actual)) {
+      if (actual && !wheel && !dialTrigger && !pdFind(actual) && !inSearchSheet(actual)) {
         try {
           const atag = (actual.tagName || "").toLowerCase();
           const arole = (actual.getAttribute("role") || "").toLowerCase();
@@ -1618,6 +1709,24 @@
         lastWheelCol = actual; lastWheelAt = now; wheelSeen.set(actual, now);
       }
       let inferredType = wheel ? wheel.type : classify(actual);
+      // the opener shows "+NN" beside a phone box: it is the country code, whatever its label says ("Area Code")
+      if (!wheel && inferredType !== "countryCode" && !isTextField(actual) && actual.tagName !== "SELECT") {
+        try {
+          // the flag, the +NN text and the chevron are one control: judge the whole wrapper, not the piece that was touched
+          const hh0 = dropdownKey(actual), hostT = hh0 && hh0 !== actual ? hh0 : actual;
+          const ot0 = (hostT.innerText || hostT.textContent || "").replace(/\s+/g, " ").trim();
+          if (ot0.length <= 14 && /^(?:[^\d+\s]{0,6}\s?)?\+\s?\d{1,4}\)?(?:\s?[^\d\s]{0,2})?$/.test(ot0) && (nearPhoneInput(hostT) || nearPhoneInput(actual))) { log("classify: +NN opener beside a phone box -> countryCode (was " + inferredType + ")"); inferredType = "countryCode"; }
+        } catch (_) {}
+      }
+      // quarantine: ~1.5 s after a pick nothing inside that popup (search box, focus) becomes a step
+      if (!wheel && Date.now() - lastPick.t < 1500 && (isTextField(actual) || src === "focusin") &&
+          ((lastPick.root && lastPick.root.contains(actual)) || src === "focusin" || /search|搜索|查找|国家|地区|find|filter/i.test((actual.getAttribute("placeholder") || "") + (actual.getAttribute("aria-label") || "")))) {
+        ignore("IGNORED (" + src + "): quarantine after a pick (text box of the closed popup)", actual); return;
+      }
+      // a row (or anything) of a list sheet with a search box, right after a dropdown was opened / a value picked, is never a step
+      if (!wheel && (PD || Date.now() - lastPick.t < 5000) && !isTextField(actual) && inSearchSheet(path[0] || actual)) {
+        ignore("IGNORED (" + src + "): inside a list sheet with a search box", actual); return;
+      }
       // v32: a button / box that opens a calendar ("Pick a date") is a date of birth, never a choice
       if (!wheel && tag !== "select" && !isTextField(actual) && (inferredType === "text" || inferredType === "unknown" || inferredType === "")) {
         let dateTrig = false;
@@ -1646,15 +1755,20 @@
         else {
           const rowsX = rowGroup(document.body);
           const inRows = rowsX.some(function (r) { return r.contains(actual) || r === actual; });
-          if (rowsX.length >= 10 && (inRows || isTextField(actual))) {
+          // only a page that LOOKS like a list: country-like rows ("+NN" / short names) and at most one text box (its search)
+          const dialRows = rowsX.filter(function (r) { return /\+\d{1,4}(?!\d)/.test(r.innerText || r.textContent || ""); }).length;
+          const boxesX = Array.prototype.filter.call(document.querySelectorAll("input,textarea,select"), function (i) { return pdVisible(i) && !/^(hidden|checkbox|radio|submit|button)$/.test(i.type) && !/search|搜索|查找|find|filter/i.test((i.getAttribute("placeholder") || "") + (i.getAttribute("aria-label") || "") + (i.name || "")); }).length;
+          const listLike = rowsX.length >= 10 && boxesX <= 1 && (dialRows >= rowsX.length / 3 || /^(country|countryCode|state|city|currency)$/.test(String(PDX.type || "")));
+          log("PDX check: rows=" + rowsX.length + " dialRows=" + dialRows + " formBoxes=" + boxesX + " listLike=" + listLike + " inRows=" + inRows + " fid=" + PDX.fid);
+          if (listLike && (inRows || isTextField(actual))) {
             if (inRows) { PDX = null; try { sessionStorage.removeItem(PD_KEY); } catch (_) {} }
             ignore("IGNORED (" + src + "): the list of the dropdown opened on the previous page", actual); return;
           }
           PDX = null; try { sessionStorage.removeItem(PD_KEY); } catch (_) {}
         }
       }
-      if (!wheel && PD && now - PD.at < 25000 && isTextField(actual) && actual !== PD.el && !PD.host.contains(actual) && !(PD.el.contains && PD.el.contains(actual)) &&
-          /search|搜索|查找|国家|地区|区号|country|region|area|nation|find|filter/i.test((actual.getAttribute("placeholder") || "") + " " + (actual.getAttribute("aria-label") || "") + " " + (actual.getAttribute("name") || "") + " " + (actual.type || ""))) {
+      if (!wheel && PD && now - PD.at < 25000 && actual.tagName === "INPUT" && /^(text|search|)$/i.test(actual.type || "") && actual !== PD.el && !PD.host.contains(actual) && !(PD.el.contains && PD.el.contains(actual)) &&
+          /search|搜索|查找|国家|地区|区号|country|region|area|nation|find|filter/i.test((actual.getAttribute("placeholder") || "") + " " + (actual.getAttribute("aria-label") || "") + " " + (actual.getAttribute("name") || ""))) {
         log("PD: search box of the pending dropdown consumed (" + String(actual.getAttribute("placeholder") || "").slice(0, 30) + ")");
         ignore("IGNORED (" + src + "): search box of the dropdown list", actual); return;
       }
@@ -1669,7 +1783,7 @@
             const base = { kind: "Update", fid: o.fid, cssSelector: o.css, xpath: o.xpath, frameHost: o.frameHost, frameDepth: o.frameDepth };
             if (rowEl) {
               const txt = (rowEl.innerText || rowEl.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
-              const small = inf.rows.length >= 2 && inf.rows.length <= MAX_CHOICE && !inf.scroll && !inf.search && !inf.rows.every(dateRow);
+              const small = inf.rows.length >= 2 && Math.max(inf.rows.length, inf.count || 0) <= MAX_CHOICE && !inf.scroll && !inf.search && !inf.rows.every(dateRow);
               if (small && txt && ["dob", "dobYear", "dobMonth", "dobDay"].indexOf(o.type) === -1) {
                 const upd = Object.assign({ op: "choice", makeChoice: true, displayLabel: o.displayLabel, label: o.displayLabel, ariaLabel: o.ariaLabel, placeholder: o.placeholder, chosen: txt, seq: ++S.seq }, base);
                 S.pending.set(upd.seq, { el: o.el, label: "choice " + txt }); sendToBridge(upd, o.el);
@@ -1681,6 +1795,7 @@
                   S.pending.set(upd.seq, { el: o.el, label: "retype countryCode" }); sendToBridge(upd, o.el);
                 }
               }
+              lastPick = { t: Date.now(), root: pdFloatRoot(path[0]) || pdFloatRoot(actual) };
               pdStop();
             }
             ignore("IGNORED (" + src + "): " + (rowEl ? "a value of the dropdown list" : "inside the dropdown list"), actual); return;
@@ -1862,7 +1977,7 @@
         const realLink0 = !!(actual.closest && actual.closest("a[href]") && !/^(#|javascript:)/i.test(actual.closest("a[href]").getAttribute("href") || "#"));
         const hostEl0 = selectHostOf(actual);
         const okText = !isTextField(actual) || !!hostEl0 || actual.readOnly || actual.getAttribute("inputmode") === "none" || inferredType === "countryCode";
-        if (!wheel && !isDatePart && tag !== "select" && (!realLink0 || /^(countryCode|country|state|city|currency)$/.test(String(inferredType || ""))) && okText && !(NAV_RX.test(sig0) && !/combobox|listbox/i.test(String(actual.getAttribute("role") || "") + String(actual.getAttribute("aria-haspopup") || ""))) &&
+        if (!wheel && !isDatePart && tag !== "select" && (!realLink0 || /^(countryCode|country|state|city|currency)$/.test(String(inferredType || ""))) && okText && pdSignal(actual, inferredType) && !(NAV_RX.test(sig0) && !/combobox|listbox/i.test(String(actual.getAttribute("role") || "") + String(actual.getAttribute("aria-haspopup") || ""))) &&
             !/^(checkbox|radio|submit|reset|image|file|range|color)$/.test(type)) {
           let ctl = "", ctlEl = actual;
           for (let q = actual, d = 0; q && d < 4 && q !== document.body; d++, q = q.parentElement) {
@@ -2212,6 +2327,7 @@
 
   // ---- lifecycle ----
   function stop() {
+    try { PDX = null; sessionStorage.removeItem(PD_KEY); if (PD) pdStop(); } catch (_) {}
     if (IS_TOP && S.active) relayCtl("stop");
     S.active = false;
     restoreKeyboard();
@@ -2242,6 +2358,7 @@
     evProto.stopImmediatePropagation = wrappedStopImm;
     S.active = true;
     g.__ddgRecorderState = S;
+    log("recording started on " + String(location.href).slice(0, 80) + (PDX ? " (pending dropdown restored: " + PDX.fid + ")" : ""));
     S.watchdog = setInterval(function () { verifyListeners("watchdog"); }, 2000);
 
     g.__automationRecorderPause = function () { S.isPaused = true; restoreKeyboard(); relayCtl("pause"); log("Recorder paused"); };
