@@ -1234,6 +1234,40 @@
     return { ok: true, via: "calendar" };
   }
 
+  // automation_dropdown.js: wait for the popup the control opened, then click the row whose normalized text is the wanted value.
+  // A long list with a search box: type the value first, the list filters. Returns null when the model finds no popup / row.
+  async function typeSearch(box, v) {
+    var win = box.ownerDocument.defaultView;
+    try { box.focus(); } catch (_) {}
+    var d = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value");
+    if (d && d.set) d.set.call(box, v); else box.value = v;
+    box.dispatchEvent(new win.Event("input", { bubbles: true }));
+    try { box.dispatchEvent(new win.KeyboardEvent("keyup", { key: v.slice(-1), bubbles: true })); } catch (_) {}
+    await sleep(600);
+  }
+  async function ddPick(trigger, p, wanted, opened, startHref) {
+    var DD = g.__ddgDD;
+    if (!DD) return null;
+    var info = await DD.waitPopup(trigger, { type: p.fieldType, startHref: startHref }, opened ? 900 : 2500);
+    if (!info) return null;
+    var row = DD.findRow(info, wanted);
+    if (!row && info.search) {
+      await typeSearch(info.search, wanted);
+      row = DD.findRow({ rows: DD.rowsOf(info.root, trigger) }, wanted);
+    }
+    if (!row) return null;
+    var before = DD.valueOf(trigger);
+    var res = await clickOption(row, trigger, p);
+    if (res && res.ok) {
+      // the control must now show the value (or its popup must be gone): a click the page ignored is not a pick
+      await sleep(200);
+      var after = DD.valueOf(trigger);
+      if (!trigger.isConnected || after !== before || DD.norm(after).indexOf(DD.norm(wanted)) >= 0 || !info.root.isConnected || !DD.visible(info.root)) return res;
+      return { ok: false, stage: "option", err: "clicked \"" + wanted + "\" but the control still shows \"" + after + "\"" };
+    }
+    return res;
+  }
+
   async function chooseCustom(el, p) {
     var wanted = String(p.wanted || "");
     if (!wanted) return { ok: false, err: "no data value available for this field: " + p.fieldType };
@@ -1264,7 +1298,7 @@
     } catch (_) {}
     var before = text(trigger);
     if (valueMatches(before, p, false)) return { ok: true, via: "already set" };
-    var opened = !!p.skipOpen;
+    var opened = !!p.skipOpen, startHref = location.href;
     if (!p.skipOpen) {
       var sigBefore = pointSig();
       if (!synthClick(trigger)) return { ok: false, err: "custom select trigger could not be clicked" };
@@ -1272,6 +1306,8 @@
       opened = pointSig() !== sigBefore;   // the screen changed: the list is open, so no real tap on the trigger is needed
       if (!opened) { await sleep(800); opened = pointSig() !== sigBefore; }   // a slow list: do not tap the trigger again and close it
     }
+    // the shared dropdown model first (the same popup / row detection the recorder used); the scan below stays as the fallback
+    try { var viaModel = await ddPick(trigger, p, wanted, opened, startHref); if (viaModel) return viaModel; } catch (_) {}
     var found = await findInOpenList(p, trigger, !opened);
     if (!found) {
       var sw1 = g.__ddgNeedSwipe && opened && listSwipe(g.__ddgNeedSwipe, p);

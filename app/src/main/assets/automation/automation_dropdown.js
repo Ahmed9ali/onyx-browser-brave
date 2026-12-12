@@ -1,0 +1,412 @@
+/*
+ * automation_dropdown.js  -  ONE model of "dropdown", shared by the recorder and the executor.
+ *
+ *   control   a tap on a candidate control starts a Session {host, fid}; controlOf() resolves the flag, the "+355" text, the
+ *             chevron or the inner input of a react-select to the SAME host element.
+ *   effect    the tap is a dropdown only if a popup of values shows up (or the view navigates) within 1.5 s. Otherwise it was an
+ *             ordinary click. Detection looks at what appeared, never at class-name guesses.
+ *   popup     a floating layer (or a full page) holding a repeated group of short rows that are not links to other pages.
+ *   short     10 values or fewer, ALL visible without scrolling, and no search box.  A tapped value turns the step into a CHOICE.
+ *   long      11 or more values, or it scrolls, or it has a search box.  The step stays a FIELD of its type; every tap inside
+ *             the popup (row, search box, A-Z index, close) adds nothing.
+ *
+ * The recorder and the replay both import this file, so they always agree on what a dropdown, a popup and a row are.
+ * It must be loaded BEFORE automation_recorder.js and automation_executor.js (the Kotlin side prepends it).
+ */
+(function (g) {
+  "use strict";
+  if (g.__ddgDD) return;
+const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argentina,armenia,australia,austria,azerbaijan,bahamas,bahrain,bangladesh,barbados,belarus,belgium,belize,benin,bhutan,bolivia,bosnia and herzegovina,botswana,brazil,brunei,bulgaria,burkina faso,burundi,cambodia,cameroon,canada,cape verde,chad,chile,china,colombia,comoros,congo,costa rica,croatia,cuba,cyprus,czech republic,czechia,denmark,djibouti,dominican republic,ecuador,egypt,el salvador,estonia,eswatini,ethiopia,fiji,finland,france,gabon,gambia,georgia,germany,ghana,greece,guatemala,guinea,guyana,haiti,honduras,hong kong,hungary,iceland,india,indonesia,iran,iraq,ireland,israel,italy,ivory coast,jamaica,japan,jordan,kazakhstan,kenya,kosovo,kuwait,kyrgyzstan,laos,latvia,lebanon,lesotho,liberia,libya,liechtenstein,lithuania,luxembourg,macau,madagascar,malawi,malaysia,maldives,mali,malta,mauritania,mauritius,mexico,moldova,monaco,mongolia,montenegro,morocco,mozambique,myanmar,namibia,nepal,netherlands,new zealand,nicaragua,niger,nigeria,north macedonia,norway,oman,pakistan,palestine,panama,papua new guinea,paraguay,peru,philippines,poland,portugal,puerto rico,qatar,romania,russia,rwanda,saudi arabia,senegal,serbia,seychelles,sierra leone,singapore,slovakia,slovenia,somalia,south africa,south korea,korea,south sudan,spain,sri lanka,sudan,suriname,sweden,switzerland,syria,taiwan,tajikistan,tanzania,thailand,togo,trinidad and tobago,tunisia,turkey,turkiye,turkmenistan,uganda,ukraine,united arab emirates,uae,united kingdom,uk,united states,usa,us,uruguay,uzbekistan,venezuela,vietnam,viet nam,yemen,zambia,zimbabwe".split(","));
+  const MAX_CHOICE = 10;   // a list of this many values or fewer (all visible, no search box) is a SHORT list
+  const SESSION_ARM_MS = 1500;   // a tap must open a popup (or navigate) within this time, otherwise it was an ordinary click
+  const SESSION_MAX_MS = 60000;  // a popup nobody touches is forgotten after this long
+
+  // ------------------------------------------------------------------ small helpers (no state)
+  function textOf(el) { try { return (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim(); } catch (_) { return ""; } }
+  // the text a person reads in a row: regional-indicator flags and spacing removed
+  function rowText(el) { return textOf(el).replace(/[\uD83C][\uDDE6-\uDDFF]/g, "").replace(/\s+/g, " ").trim(); }
+  // text compared by the replay with the text recorded: case, flags, accents and spacing do not matter
+  function norm(t) {
+    let s = String(t || "").replace(/[\uD83C][\uDDE6-\uDDFF]/g, "").toLowerCase();
+    try { s = s.normalize("NFD").replace(/[̀-ͯ]/g, ""); } catch (_) {}
+    return s.replace(/\s+/g, " ").trim();
+  }
+  function tokensOf(el) {
+    try {
+      const c = el.className && el.className.baseVal != null ? el.className.baseVal : el.className;
+      return String(c || "").toLowerCase().split(/\s+/).filter(Boolean);
+    } catch (_) { return []; }
+  }
+  function visible(n) {
+    try {
+      if (!n || n.nodeType !== 1 || !n.isConnected) return false;
+      const r = n.getBoundingClientRect();
+      if (r.width < 4 || r.height < 4) return false;
+      const cs = getComputedStyle(n);
+      return cs.display !== "none" && cs.visibility !== "hidden" && cs.opacity !== "0";
+    } catch (_) { return false; }
+  }
+  const PLACEHOLDER_RX = /^(select|choose|pick|please|--+|—+|-)(\b|\s|$)/i;
+  const MONTH_RX = /^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?$/i;
+  function dateRow(t) { return /^(19|20)\d\d$/.test(t) || MONTH_RX.test(t) || /^([1-9]|[12]\d|3[01])$/.test(t); }
+  function isRealLink(el) {
+    try {
+      const a = el.closest && el.closest("a[href]");
+      return !!a && !/^(#|javascript:)/i.test(a.getAttribute("href") || "#");
+    } catch (_) { return false; }
+  }
+  function isTextBox(el) {
+    if (!el || !el.tagName) return false;
+    if (el.tagName === "TEXTAREA") return true;
+    if (el.tagName !== "INPUT") return !!el.isContentEditable;
+    return !/^(checkbox|radio|submit|reset|button|image|file|range|color|hidden)$/i.test(el.type || "");
+  }
+  const SEARCHY = /search|搜索|查找|find|filter|国家|地区|区号/i;
+
+  // ------------------------------------------------------------------ identity: ONE host element per control
+  // A token of a class list, never a substring: "form-control" is NOT a select, "css-1x9-control" / "select__control" are.
+  function isSelectToken(tok) {
+    return /^css-[a-z0-9]+-control$/.test(tok) || /__control$/.test(tok) || /^(select|dropdown|combobox|picker)([-_]|$)/.test(tok) || /[-_](select|combobox)$/.test(tok);
+  }
+  const INTERACTIVE = "button,a[href],select,summary,[role=button],[role=combobox],[role=listbox],[aria-haspopup],[tabindex]";
+  // The smallest wrapper that holds the control's visible value and its open/close affordance. The flag, the "+355" text and the
+  // chevron of a dial-code picker all resolve to the same host; so does the tiny input inside a react-select.
+  function controlOf(node) {
+    try {
+      if (!node || node.nodeType !== 1) return node;
+      // a select-like host (react-select, combobox, custom select): wins over everything inside it
+      for (let q = node, d = 0; q && d < 6 && q !== document.body; d++, q = q.parentElement) {
+        if (q.tagName === "SELECT") return q;
+        if (q.getAttribute && q.getAttribute("role") === "combobox") return q;
+        if (tokensOf(q).some(isSelectToken) && !(q.querySelector && q.querySelector("textarea,input[type=password],input[type=email]"))) return q;
+      }
+      if (node.tagName === "INPUT" || node.tagName === "TEXTAREA") return node;
+      // otherwise: the nearest interactive element, widened while the wrapper stays one short value with no field and one control
+      let host = (node.closest && node.closest(INTERACTIVE)) || node;
+      for (let q = host.parentElement, d = 0; q && d < 4 && q !== document.body; d++, q = q.parentElement) {
+        if (q.querySelector("input,textarea,select")) break;
+        const tx = textOf(q);
+        if (tx.length > 40) break;
+        if (q.querySelectorAll(INTERACTIVE).length > 1) break;
+        const r = q.getBoundingClientRect();
+        if (r.width > 360 || r.height > 120) break;
+        host = q;
+      }
+      return host;
+    } catch (_) { return node; }
+  }
+  // May a tap on this element start a session (is it possibly a dropdown)? Text boxes and textareas never do, unless they are a
+  // read-only / combobox / react-select style input. Hamburgers and navigation toggles never do. A real link only when it is typed
+  // as a picker by the classifier (a country / dial-code link that opens a page of its own).
+  const PICKER_TYPES = /^(countryCode|country|state|city|currency|choice)$/;
+  const NAV_TOKEN = /(^|[-_])(nav|navbar|navigation|hamburger|burger|drawer|sidebar|offcanvas)([-_]|$)/;
+  function isCandidate(el, hint) {
+    try {
+      if (!el || el.nodeType !== 1) return false;
+      if (el.tagName === "SELECT") return true;
+      if (/^(checkbox|radio|submit|reset|image|file|range|color)$/i.test(el.type || "")) return false;
+      const role = (el.getAttribute("role") || "").toLowerCase();
+      const hp = (el.getAttribute("aria-haspopup") || "").toLowerCase();
+      const widget = role === "combobox" || role === "listbox" || hp === "listbox" || hp === "true";
+      if (isTextBox(el)) {
+        const host = controlOf(el);
+        if (!(el.readOnly || widget || (host && host !== el) || /^(list|both)$/.test(el.getAttribute("aria-autocomplete") || "") || el.getAttribute("inputmode") === "none")) return false;
+      }
+      if (!widget) {
+        const sig = [el, el.parentElement].filter(Boolean).map(function (n) { return tokensOf(n).join(" ") + " " + (n.getAttribute("aria-label") || ""); }).join(" ").toLowerCase();
+        if (tokensOf(el).some(function (t) { return NAV_TOKEN.test(t); }) || /\b(menu|navigation|hamburger|navbar)\b/.test(sig) || /[☰≡]/.test(textOf(el))) return false;
+      }
+      if (isRealLink(el) && !widget && !(hint && PICKER_TYPES.test(String(hint)))) return false;
+      return true;
+    } catch (_) { return false; }
+  }
+  // what a native select shows now
+  function valueOf(host) {
+    try {
+      if (host.tagName === "SELECT") { const o = host.options[host.selectedIndex]; return o ? String(o.text || o.label || o.value || "").replace(/\s+/g, " ").trim() : ""; }
+      return rowText(host);
+    } catch (_) { return ""; }
+  }
+
+  // ------------------------------------------------------------------ rows and popups
+  // the largest group of repeated, short, visible items inside root. Rows are counted across sections (an A-Z index is never the list)
+  function rowsOf(root, exclude) {
+    let best = [];
+    try {
+      const all = root.querySelectorAll("*"), groups = {};
+      for (let i = 0; i < all.length && i < 6000; i++) {
+        const c = all[i];
+        if (/^(INPUT|TEXTAREA|SELECT|SCRIPT|STYLE|HR|BR|SVG|PATH|IMG|I|OPTION)$/i.test(c.tagName)) continue;
+        if (exclude && (exclude === c || exclude.contains(c) || c.contains(exclude))) continue;
+        if (c.children.length > 3) continue;
+        const tx = textOf(c);
+        if (!tx || tx.length > 90) continue;
+        if (/^[A-Za-z#一-鿿]$/.test(tx)) continue;
+        const key = c.tagName + "." + (c.getAttribute("role") || "") + "." + (tokensOf(c)[0] || "") + "." + (c.parentElement ? c.parentElement.tagName : "");
+        (groups[key] = groups[key] || []).push(c);
+      }
+      for (const key in groups) {
+        const arr = groups[key].filter(function (x) { return !groups[key].some(function (y) { return y !== x && y.contains(x); }); });
+        if (arr.length > best.length) best = arr;
+      }
+      best = best.filter(visible);
+    } catch (_) {}
+    return best;
+  }
+  function floatingOf(el) {
+    try {
+      for (let q = el, d = 0; q && d < 5 && q !== document.body && q !== document.documentElement; d++, q = q.parentElement) {
+        const p = getComputedStyle(q).position, role = (q.getAttribute("role") || "").toLowerCase();
+        if (p === "fixed" || p === "absolute" || p === "sticky" || /^(dialog|listbox|alertdialog)$/.test(role) || q.getAttribute("aria-modal") === "true") return q;
+      }
+    } catch (_) {}
+    return null;
+  }
+  function covers(q) {
+    try { const r = q.getBoundingClientRect(); return r.width * r.height >= 0.6 * innerWidth * innerHeight; } catch (_) { return false; }
+  }
+  function scrolls(root, rows) {
+    try {
+      let q = rows.length ? rows[0].parentElement : root;
+      for (let d = 0; q && d < 9; d++, q = q.parentElement) {
+        if (/(auto|scroll)/.test(getComputedStyle(q).overflowY) && q.scrollHeight > q.clientHeight + 6) return true;
+        if (q === root) break;
+      }
+      if (rows.some(function (r) { const b = r.getBoundingClientRect(); return b.bottom > innerHeight + 4 || b.top < -4; })) return true;
+      if (covers(root) && (document.documentElement.scrollHeight > innerHeight + 40 || document.body.scrollHeight > innerHeight + 40)) return true;
+    } catch (_) {}
+    return false;
+  }
+  function searchIn(root, host) {
+    try {
+      const ins = root.querySelectorAll("input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=password]):not([type=submit]):not([type=button]),[role=searchbox]");
+      for (let i = 0; i < ins.length; i++) { const x = ins[i]; if (host && (host === x || host.contains(x))) continue; if (visible(x)) return ins[i]; }
+    } catch (_) {}
+    return null;
+  }
+  const COUNTRY_NAMES_SET = COUNTRY_NAMES;
+  // what a list is made of: dial codes ("+355"), country names, currency codes
+  function listType(rows) {
+    if (rows.length < 3) return "";
+    let dial = 0, names = 0, cur = 0;
+    rows.forEach(function (r) {
+      const t = rowText(r);
+      if (/\+\s?\d{1,4}(?!\d)/.test(t)) dial++;
+      const low = t.replace(/\([^)]*\)/g, " ").replace(/\+\s*\d+/g, " ").replace(/[^\p{L}\s.'-]/gu, " ").replace(/\s+/g, " ").trim().toLowerCase();
+      if (COUNTRY_NAMES_SET.has(low)) names++;
+      if (/^[A-Z]{3}(\s|$|\W)/.test(t)) cur++;
+    });
+    if (dial >= rows.length * 0.6) return "countryCode";
+    if (names >= Math.max(3, rows.length * 0.4)) return "country";
+    if (cur >= rows.length * 0.8) return "currency";
+    return "";
+  }
+  // Is root a popup of values? Every rejection says why in the log. ctx: { host, pickerType, log, page }
+  function popupInfo(root, ctx) {
+    ctx = ctx || {};
+    const why = function (m) { if (ctx.log && !ctx.quiet) ctx.log("POPUP rejected (" + m + "): <" + String(root.tagName || "").toLowerCase() + " class=" + String(root.className && root.className.baseVal != null ? root.className.baseVal : root.className || "").slice(0, 40) + ">"); return null; };
+    try {
+      if (!visible(root)) return why("not visible");
+      const host = ctx.host;
+      if (host && (root === host || (root.contains(host) && visible(host)))) return why("contains the opener");
+      if ((root.getAttribute("role") || "") === "menu" || root.closest("[role=menu],nav")) return why("a menu, not a list of values");
+      if (root.querySelector("input[type=password],input[type=email],input[type=tel],textarea,select,form")) return why("has form fields");
+      const floating = ctx.page || floatingOf(root) || covers(root);
+      if (!floating) return why("not a floating layer");
+      const rows = rowsOf(root, host);
+      if (rows.length < 2) return why("fewer than 2 rows (" + rows.length + ")");
+      if (rows.length === 2 && !(ctx.pickerType && PICKER_TYPES.test(String(ctx.pickerType)))) return why("2 rows but the opener is not a drop-down");
+      if (rows.length === 2 && rows.every(function (r) { return r.tagName === "BUTTON"; })) return why("2 buttons (a dialog)");
+      if (rows.some(function (r) { return (r.getAttribute("role") || "") === "menuitem"; })) return why("menu items");
+      let tl = 0; rows.forEach(function (r) { tl += rowText(r).length; });
+      if (tl / rows.length > 60) return why("rows are long text (" + Math.round(tl / rows.length) + ")");
+      if (rows.filter(isRealLink).length / rows.length >= 0.5) return why("rows are links to other pages");
+      if (rows.every(function (r) { return dateRow(rowText(r)); })) return why("rows are dates");
+      // every option, offscreen ones too: siblings of the rows
+      let count = rows.length;
+      try { const par = rows[0].parentElement; if (par) { const sib = Array.prototype.filter.call(par.children, function (c) { return c.tagName === rows[0].tagName; }).length; if (sib > count) count = sib; } } catch (_) {}
+      const info = { root: root, rows: rows, count: count, scroll: scrolls(root, rows), search: searchIn(root, host), type: listType(rows) };
+      info.short = isShort(info);
+      return info;
+    } catch (e) { return why("error " + e); }
+  }
+  // 10 values or fewer, all visible without scrolling, no search box
+  function isShort(info) {
+    const n = Math.max(info.rows.length, info.count || 0);
+    return n >= 2 && n <= MAX_CHOICE && !info.scroll && !info.search;
+  }
+  // the smallest qualifying popup that contains el (a tap that arrives before the observer has looked)
+  function popupContaining(el, ctx) {
+    for (let q = el, d = 0; q && d < 10 && q !== document.body && q !== document.documentElement; d++, q = q.parentElement) {
+      const inf = popupInfo(q, Object.assign({}, ctx, { quiet: true }));
+      if (inf) return inf;
+    }
+    return null;
+  }
+  // popups on screen now: floating layers (fixed / absolute / dialog / listbox) that qualify, best first
+  function scanPopups(ctx) {
+    const found = [];
+    try {
+      const all = document.body.querySelectorAll("*");
+      const seen = new Set();
+      for (let i = 0; i < all.length && i < 6000; i++) {
+        const el = all[i];
+        if (ctx.host && (el === ctx.host || el.contains(ctx.host) && visible(ctx.host))) continue;
+        const cs = getComputedStyle(el), p = cs.position, role = (el.getAttribute("role") || "").toLowerCase();
+        if (!(p === "fixed" || p === "absolute" || p === "sticky" || /^(dialog|listbox|alertdialog)$/.test(role) || el.getAttribute("aria-modal") === "true")) continue;
+        if (el.children.length < 1 || !visible(el)) continue;
+        const inf = popupInfo(el, Object.assign({}, ctx, { quiet: true }));
+        if (inf && !seen.has(inf.root)) { seen.add(inf.root); found.push(inf); }
+      }
+    } catch (_) {}
+    found.sort(function (a, b) { return b.rows.length - a.rows.length; });
+    return found;
+  }
+
+  // ------------------------------------------------------------------ the session: one state machine per tapped control
+  // arming  -> a tap on a candidate control; within SESSION_ARM_MS a popup shows up (or the view navigates), else it was a plain click
+  // open    -> every tap inside the popup is consumed; a row tap resolves; closing / an outside tap ends the session
+  // done
+  // callbacks: onOpen(info) once when the popup is confirmed, onResolve({mode, value, info}) per pick, onEnd(reason)
+  function Session(o) {
+    this.o = o; this.host = o.host; this.state = "arming"; this.info = null; this.picks = []; this.startedAt = Date.now();
+    this.startHref = location.href; this.timers = []; this.obs = null; this.dead = false;
+    const self = this;
+    const ctx = this.ctx = { host: o.host, pickerType: o.type, log: o.log, page: !!o.page };
+    if (o.native) { this.state = "open"; this.info = nativeInfo(o.host); this._native(); return; }
+    this._probe = function () { if (!self.dead) self.probe(); };
+    try { this.obs = new MutationObserver(function () { clearTimeout(self._deb); self._deb = setTimeout(self._probe, 60); }); this.obs.observe(document.documentElement || document, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class", "hidden", "aria-hidden", "aria-expanded", "open"] }); } catch (_) {}
+    [0, 120, 450, 1100].forEach(function (ms) { self.timers.push(setTimeout(self._probe, ms)); });
+    this.timers.push(setTimeout(function () { if (!self.dead && self.state === "arming") self.end("no popup opened: an ordinary click"); }, o.page ? 2600 : SESSION_ARM_MS));
+    this.timers.push(setTimeout(function () { if (!self.dead) self.end("timeout"); }, SESSION_MAX_MS));
+  }
+  Session.prototype.log = function (m) { if (this.o.log) this.o.log(m); };
+  Session.prototype._adopt = function (info) {
+    this.info = info; this.state = "open";
+    this.log("POPUP detected: rows=" + info.rows.length + " count=" + info.count + " scroll=" + info.scroll + " search=" + !!info.search + " type=" + (info.type || "-") + " short=" + info.short);
+    if (this.o.onOpen) this.o.onOpen(info);
+  };
+  Session.prototype.probe = function () {
+    if (this.dead || !document.body) return;   // a page that is still loading has nothing to look at yet
+    if (this.state === "arming") {
+      let inf = null;
+      if (this.o.page) inf = popupInfo(document.body, this.ctx);
+      else {
+        const list = scanPopups(this.ctx);
+        inf = list.length ? list[0] : null;
+        // the view navigated inside the app (a full page list): the whole page is the popup
+        if (!inf && (location.href !== this.startHref || !visible(this.host))) inf = popupInfo(document.body, Object.assign({}, this.ctx, { page: true }));
+      }
+      if (inf) this._adopt(inf);
+    } else if (this.state === "open" && this.info && !this.o.native) {
+      const r = this.info.root, closed = !r.isConnected || !visible(r) || (this.o.page ? false : (r === document.body && visible(this.host)));
+      if (closed) this.end("the popup closed");
+      else if (this.o.page && this.o.openerUrl && location.href === this.o.openerUrl) this.end("back on the opener page");
+    }
+  };
+  // native <select>: its list is the system's own dialog; the value is read when it closes
+  Session.prototype._native = function () {
+    const self = this, sel = this.host; let lastSent = "";
+    const read = function () {
+      if (self.dead) return;
+      const o = sel.options && sel.options[sel.selectedIndex];
+      if (!o) return;
+      const t = String(o.text || o.label || o.value || "").replace(/\s+/g, " ").trim();
+      if (!t || o.value === "" || PLACEHOLDER_RX.test(t)) return;
+      if (t === lastSent) return; lastSent = t; self.picks.push(t);
+      const info = nativeInfo(sel);
+      if (info.short) self.o.onResolve({ mode: "choice", value: t, info: info });
+    };
+    const onWin = function () { setTimeout(read, 250); };
+    sel.addEventListener("change", read); sel.addEventListener("input", read); sel.addEventListener("blur", read); window.addEventListener("focus", onWin);
+    this._nativeOff = function () { sel.removeEventListener("change", read); sel.removeEventListener("input", read); sel.removeEventListener("blur", read); window.removeEventListener("focus", onWin); };
+    this.timers.push(setTimeout(function () { self.end("timeout"); }, 120000));
+    if (this.o.onOpen) this.o.onOpen(this.info);
+    this.log("POPUP detected: native select options=" + this.info.count + " short=" + this.info.short);
+  };
+  // who does this tap belong to? "popup" (inside the open list), "host" (the control again), or null (outside: not ours)
+  Session.prototype.owner = function (path) {
+    if (this.dead) return null;
+    for (let i = 0; i < path.length; i++) {
+      const n = path[i];
+      if (n === this.host || (this.host.contains && this.host.contains(n)) || controlOf(n) === this.host) return "host";
+    }
+    if (this.o.native) return null;
+    if (this.state === "arming") {
+      // the popup may have opened since the last look
+      const inf = popupContaining(path[0], this.ctx);
+      if (inf) { this._adopt(inf); }
+    }
+    if (this.state === "open" && this.info) {
+      if (this.o.page) return "popup";
+      for (let i = 0; i < path.length; i++) if (path[i] === this.info.root || this.info.root.contains(path[i])) return "popup";
+    }
+    return null;
+  };
+  // a tap inside the popup: a row picks, anything else (search box, index letter, close) is consumed and adds nothing
+  Session.prototype.tap = function (path) {
+    const info = popupInfo(this.info.root, Object.assign({}, this.ctx, { quiet: true, page: this.o.page })) || this.info;
+    this.info = info;
+    let row = null;
+    for (let i = 0; i < path.length && !row; i++) row = info.rows.find(function (r) { return r === path[i] || r.contains(path[i]); }) || null;
+    if (!row) {
+      // the padding of a row whose text sits in an inner element
+      for (let i = 0; i < path.length && !row; i++) { const n = path[i]; if (info.rows.length && n.tagName === info.rows[0].tagName && n.parentElement === info.rows[0].parentElement && n !== info.root && rowText(n)) row = n; }
+    }
+    if (!row) return { row: null };
+    const t = rowText(row);
+    if (!t || PLACEHOLDER_RX.test(t)) return { row: row, value: "" };
+    // one physical tap arrives as pointerup, touchend and click: it is ONE pick
+    const now = Date.now();
+    if (this.lastPick === t && now - this.lastPickAt < 800) return { row: row, value: t };
+    this.lastPick = t; this.lastPickAt = now;
+    this.picks.push(t);
+    if (info.short) this.o.onResolve({ mode: "choice", value: t, info: info });
+    else this.log("long list: pick \"" + t + "\" adds nothing (rows=" + Math.max(info.rows.length, info.count) + " scroll=" + info.scroll + " search=" + !!info.search + ")");
+    return { row: row, value: t };
+  };
+  Session.prototype.end = function (reason) {
+    if (this.dead) return; this.dead = true;
+    try { if (this.obs) this.obs.disconnect(); } catch (_) {}
+    this.timers.forEach(clearTimeout);
+    if (this._nativeOff) this._nativeOff();
+    this.log("session end (" + reason + ") picks=" + this.picks.length);
+    if (this.o.onEnd) this.o.onEnd(reason, this.state === "open" || this.picks.length > 0);
+  };
+  function nativeInfo(sel) {
+    const opts = Array.prototype.filter.call(sel.options || [], function (o) { const t = String(o.text || o.label || "").trim(); return t && o.value !== "" && !PLACEHOLDER_RX.test(t); });
+    const info = { root: sel, rows: opts, count: opts.length, scroll: false, search: null, type: "" };
+    info.short = opts.length >= 1 && opts.length <= MAX_CHOICE;
+    return info;
+  }
+
+  // ------------------------------------------------------------------ replay: the same model, used by the executor
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  // after the control was tapped: wait for the popup the recorder would have detected
+  async function waitPopup(host, o, timeoutMs) {
+    o = o || {}; const ctx = { host: host, pickerType: o.type, log: o.log, quiet: true };
+    const end = Date.now() + (timeoutMs || 2500);
+    while (Date.now() < end) {
+      const list = scanPopups(ctx);
+      if (list.length) return list[0];
+      if (location.href !== o.startHref || !visible(host)) { const inf = popupInfo(document.body, Object.assign({}, ctx, { page: true })); if (inf) return inf; }
+      await sleep(120);
+    }
+    return null;
+  }
+  // the row whose normalized text equals the wanted value; failing that the best containing match
+  function findRow(info, wanted) {
+    const w = norm(wanted); if (!w) return null;
+    const rows = info.rows;
+    let hit = rows.find(function (r) { return norm(rowText(r)) === w; });
+    if (!hit) hit = rows.find(function (r) { const t = norm(rowText(r)); return t.indexOf(w) === 0 || t.indexOf(" " + w) >= 0 || w.indexOf(t) === 0 && t.length > 2; });
+    return hit || null;
+  }
+
+  g.__ddgDD = {
+    MAX_CHOICE: MAX_CHOICE, textOf: textOf, rowText: rowText, norm: norm, visible: visible, tokensOf: tokensOf, dateRow: dateRow, isRealLink: isRealLink, isTextBox: isTextBox,
+    PLACEHOLDER_RX: PLACEHOLDER_RX, SEARCHY: SEARCHY, controlOf: controlOf, isCandidate: isCandidate, valueOf: valueOf, rowsOf: rowsOf, listType: listType,
+    popupInfo: popupInfo, isShort: isShort, scanPopups: scanPopups, popupContaining: popupContaining, nativeInfo: nativeInfo,
+    Session: Session, waitPopup: waitPopup, findRow: findRow, searchIn: searchIn, COUNTRY_NAMES: COUNTRY_NAMES_SET,
+  };
+})(typeof window !== "undefined" ? window : globalThis);

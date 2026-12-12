@@ -92,7 +92,8 @@ class BrowserWebView @JvmOverloads constructor(
     }
 
     private fun loadAutomationRecorderAsset(): String? = try {
-        context.assets.open("automation/automation_recorder.js").bufferedReader().use { it.readText() }
+        context.assets.open("automation/automation_dropdown.js").bufferedReader().use { it.readText() } + "\n;\n" +
+            context.assets.open("automation/automation_recorder.js").bufferedReader().use { it.readText() }
     } catch (_: Exception) {
         null
     }

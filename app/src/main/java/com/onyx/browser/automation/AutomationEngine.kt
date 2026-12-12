@@ -159,16 +159,22 @@ object AutomationEngine {
     private var fireDialogContinuation: CancellableContinuation<Unit>? = null
 
     // ---- a dropdown opened on the previous page (its list can be a page of its own): kept here, not in the page
-    @Volatile private var pendingDdFid = ""
-    @Volatile private var pendingDdType = ""
-    @Volatile private var pendingDdAt = 0L
-    @Volatile private var pendingDdUrl = ""
-    fun clearPendingDropdown() { pendingDdFid = ""; pendingDdUrl = "" }
-    fun pendingDropdownJson(): String {
-        if (pendingDdFid.isBlank() || System.currentTimeMillis() - pendingDdAt > 45_000L) return ""
-        Log.d(TAG, "Pending: handed to a new page (fid=$pendingDdFid type=$pendingDdType opener=$pendingDdUrl)")
-        return JSONObject().put("fid", pendingDdFid).put("type", pendingDdType).put("at", pendingDdAt).put("url", pendingDdUrl).toString()
+    // ---- a dropdown SESSION that may outlive the page: the control was tapped, its list may be a page of its own (nerdwallet).
+    // The page tells the engine when a session opens / ends; the fresh recorder of the next page asks for it (AutomationBridge.pendingSession).
+    private class DdSession(val fid: String, val type: String, val url: String, val css: String, val at: Long)
+    @Volatile private var ddSession: DdSession? = null
+    fun clearPendingSession() { ddSession = null }
+    /** What the fresh page at [url] should continue: the session of the control tapped on ANOTHER page. Back on the opener page it is over. */
+    fun pendingSessionJson(url: String): String {
+        val s = ddSession ?: return ""
+        if (System.currentTimeMillis() - s.at > 45_000L) { ddSession = null; return "" }
+        if (s.url == url) { Log.d(TAG, "Session: back on the opener page, over (fid=${s.fid})"); ddSession = null; return "" }
+        Log.d(TAG, "Session: handed to the page $url (fid=${s.fid} type=${s.type} opener=${s.url})")
+        return JSONObject().put("fid", s.fid).put("type", s.type).put("url", s.url).put("css", s.css).toString()
     }
+    // a capture dropped as "same dropdown" speaks for the step it duplicated (its later pick / session events carry the dropped fid)
+    private val fidAlias = HashMap<String, String>()
+    private fun fidOf(raw: String): String { val f = sanitizeString(raw, 60); return fidAlias[f] ?: f }
     // dropdown-type fields: one control = one step, however often it is opened
     private val DD_TYPES = setOf("country", "countrycode", "state", "city", "currency")
     private val stepOrigin = HashMap<String, String>()   // step.id -> page origin it was recorded on
@@ -646,7 +652,7 @@ object AutomationEngine {
     }
 
     private fun loadExecutor(): String? = executorJs ?: try {
-        appContext?.assets?.open("automation/automation_executor.js")?.bufferedReader()?.use { it.readText() }?.also { executorJs = it }
+        appContext?.assets?.open("automation/automation_executor.js")?.bufferedReader()?.use { it.readText() }?.let { dropdownModule() + "\n;\n" + it }?.also { executorJs = it }
     } catch (e: Exception) { null }
 
     /** Registers the executor as a document-start script, so it also exists inside iframes of every page load. */
@@ -1605,7 +1611,7 @@ object AutomationEngine {
 
     fun startRecording() {
         Log.d(TAG, "startRecording called. Current mode=$hudMode")
-        clearPendingDropdown(); stepOrigin.clear(); lastDdBase = ""   // a new recording never inherits a pending dropdown
+        clearPendingSession(); fidAlias.clear(); stepOrigin.clear(); lastDdBase = ""   // a new recording never inherits a pending dropdown
         if (hudMode == HudMode.Recording) {
             currentWebView?.get()?.let { installRecorder(it) }
             hudRecordingPaused = false
@@ -1673,7 +1679,7 @@ object AutomationEngine {
     }
 
     fun cancelRecording() {
-        clearPendingDropdown()
+        clearPendingSession(); fidAlias.clear()
         Log.d(TAG, "cancelRecording called")
         currentWebView?.get()?.evaluateJavascript("try { window.__automationRecorderStop(); } catch(_) {}", null)
         removeRecorderHandler()
@@ -1776,14 +1782,14 @@ object AutomationEngine {
         try {
             val obj = JSONObject(json)
             val kindRaw = obj.optString("kind", "Field")
-            if (kindRaw.equals("pending", ignoreCase = true)) {
-                if (obj.optBoolean("clear", false)) { Log.d(TAG, "Pending: cleared by the page (tab=$tabId)"); clearPendingDropdown() }
-                else {
-                    pendingDdFid = sanitizeString(obj.optString("fid", ""), 60); pendingDdType = sanitizeString(obj.optString("type", ""), 30); pendingDdAt = System.currentTimeMillis()
-                    pendingDdUrl = sanitizeString(obj.optString("url", ""), 300).ifBlank { webViewOfTab(tabId)?.url.orEmpty() }
-                    Log.d(TAG, "Pending: received fid=$pendingDdFid type=$pendingDdType opener=$pendingDdUrl tab=$tabId")
-                }
-                ackRecorder(seq, true, "pending")
+            if (kindRaw.equals("session", ignoreCase = true)) {
+                val sf = fidOf(obj.optString("fid", ""))
+                if (obj.optString("op") == "open") {
+                    val u = sanitizeString(obj.optString("url", ""), 300).ifBlank { webViewOfTab(tabId)?.url.orEmpty() }
+                    ddSession = DdSession(sf, sanitizeString(obj.optString("type", ""), 30), u, sanitizeString(obj.optString("css", ""), 300), System.currentTimeMillis())
+                    Log.d(TAG, "Session: open fid=$sf type=${ddSession?.type} opener=$u tab=$tabId")
+                } else if (ddSession?.fid == sf) { Log.d(TAG, "Session: end fid=$sf tab=$tabId"); ddSession = null }
+                ackRecorder(seq, true, "pending session")
                 return
             }
             // the person picked an option in a recorded drop-down AFTER tapping it: remember what was chosen
@@ -1796,7 +1802,7 @@ object AutomationEngine {
                 // recorded as (a button, "country code" by mistake...) is a CHOICE that remembers the option
                 val makeChoice = obj.optBoolean("makeChoice", false)
                 // the unique id the recorder gave this tap: a pick can only ever update the step of the control that was tapped
-                val fid = sanitizeString(obj.optString("fid", ""), 60)
+                val fid = fidOf(obj.optString("fid", ""))
                 val target = if (fid.isNotBlank()) hudRecordedSteps.lastOrNull { it.fid == fid && (it.kind == StepKind.Field || it.kind == StepKind.ClickNext) }
                 else hudRecordedSteps.lastOrNull { it.kind == StepKind.Field && it.fieldType == "choice" && it.cssSelector == key }
                     ?: if (makeChoice) hudRecordedSteps.lastOrNull { (it.kind == StepKind.ClickNext || it.kind == StepKind.Field) && it.cssSelector == key } else null
@@ -1816,7 +1822,7 @@ object AutomationEngine {
                 val css = sanitizeString(obj.optString("cssSelector", ""), 500)
                 val key = if (fh.isNotBlank()) "$FRAME_PREFIX$fh$FRAME_SUFFIX$css" else css
                 val t = FieldTypeMapper.normalizeLooksLike(sanitizeString(obj.optString("fieldType", ""), 50))
-                val fidR = sanitizeString(obj.optString("fid", ""), 60)
+                val fidR = fidOf(obj.optString("fid", ""))
                 val target = if (fidR.isNotBlank()) hudRecordedSteps.lastOrNull { it.fid == fidR && (it.kind == StepKind.ClickNext || it.kind == StepKind.Field) }
                 else hudRecordedSteps.lastOrNull { (it.kind == StepKind.ClickNext || it.kind == StepKind.Field) && it.cssSelector == key }
                 if (target == null || t.isBlank()) { ackRecorder(seq, false, "no step to retype"); return }
@@ -1897,20 +1903,6 @@ object AutomationEngine {
             }
             val baseNow = VaultRepository.splitOrdinal(basePlain).first
             val curUrl = webViewOfTab(tabId)?.url.orEmpty()
-            // a dropdown whose list is a page of its own: while it is pending, taps on the LIST page (rows, search, a country field) are not steps
-            if (pendingDdFid.isNotBlank() && now - pendingDdAt < 45_000L && pendingDdUrl.isNotBlank() && curUrl.isNotBlank()) {
-                if (curUrl != pendingDdUrl) {
-                    val searchy = Regex("search|搜索|查找|find|filter", RegexOption.IGNORE_CASE).containsMatchIn(obj.optString("placeholder") + " " + obj.optString("ariaLabel"))
-                    if ((stepKind == StepKind.Field && (baseNow in DD_TYPES || searchy)) || stepKind == StepKind.ClickNext) {
-                        Log.d(TAG, "Pending: DROPPED tap on the list page (type=$baseNow kind=$stepKind url=$curUrl, opener=$pendingDdUrl)")
-                        ackRecorder(seq, false, "same dropdown (list page)")
-                        return
-                    }
-                } else if (stepKind == StepKind.Field && fidIn != pendingDdFid && baseNow !in DD_TYPES) {
-                    Log.d(TAG, "Pending: cleared by a real field on the original page (type=$baseNow)")
-                    clearPendingDropdown()
-                }
-            }
             // the same dropdown again: same type + same frame + same selector (or same label on the same origin, or within 1.5 s: zomato's flag and +NN are two taps of ONE control)
             if (stepKind == StepKind.Field && baseNow in DD_TYPES) {
                 val frameTag = if (frameHost.isNotBlank()) "$FRAME_PREFIX$frameHost$FRAME_SUFFIX" else ""
@@ -1925,6 +1917,7 @@ object AutomationEngine {
                 }
                 if (dup != null) {
                     lastDdAt = now; lastDdBase = baseNow; lastDdFrame = frameTag
+                    if (fidIn.isNotBlank() && fidIn != dup.fid) fidAlias[fidIn] = dup.fid
                     Log.d(TAG, "DROPPED tap: same dropdown as step #${dup.sequenceIndex} (type=$baseNow css=$storedCss tab=$tabId)")
                     ackRecorder(seq, false, "same dropdown")
                     return
@@ -2062,7 +2055,7 @@ object AutomationEngine {
     }
 
     fun stopRecordingAndPromptSave() {
-        clearPendingDropdown()
+        clearPendingSession(); fidAlias.clear()
         if (hudRecordedSteps.isEmpty()) { cancelRecording(); return }
         currentWebView?.get()?.evaluateJavascript("try { window.__automationRecorderStop(); } catch(_) {}", null)
         removeRecorderHandler()
@@ -2095,8 +2088,13 @@ object AutomationEngine {
         hudVisible = true
     }
 
+    /** automation_dropdown.js is the ONE model of "dropdown" shared by the recorder and the executor: it is always loaded first. */
+    private fun dropdownModule(): String = try {
+        appContext?.assets?.open("automation/automation_dropdown.js")?.bufferedReader()?.use { it.readText() } ?: ""
+    } catch (e: Exception) { Log.e(TAG, "automation_dropdown.js missing from assets/automation/"); "" }
+
     private fun loadRecorder(): String? = try {
-        appContext?.assets?.open("automation/automation_recorder.js")?.bufferedReader()?.use { it.readText() }
+        appContext?.assets?.open("automation/automation_recorder.js")?.bufferedReader()?.use { it.readText() }?.let { dropdownModule() + "\n;\n" + it }
     } catch (e: Exception) { null }
 
     private fun mountHudOverlayIfNeeded(webView: WebView, retry: Int = 0) {
