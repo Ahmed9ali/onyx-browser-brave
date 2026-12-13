@@ -47,6 +47,37 @@ test("demoqa react-select: State = choice, City = choice, Submit is a normal cli
   await p.tap("#submit");
   await fin(p, sim, ["choice=Uttar Pradesh", "choice=Lucknow", "click"]);
 });
+test("demoqa (real react-select DOM: per-option class hashes, absolute menu, fixed ad links): State and City are choices", async ({ open, sim }) => {
+  const p = await open("reactselect2.html");
+  await p.tap("#state"); await p.tap("text=Haryana");
+  await p.tap("#city"); await p.tap("text=Panipat");
+  await p.tap("#submit");
+  await fin(p, sim, ["choice=Haryana", "choice=Panipat", "click"]);
+});
+test("smshubs: select with ONE value (+60), opened, nothing to change: it is a CHOICE of +60, Phone follows", async ({ open, sim }) => {
+  const p = await open("smshubs1.html");
+  await p.tap("#cc"); await p.wait(700); await p.tap("#ph");
+  await fin(p, sim, ["choice=+60", "phone"]);
+});
+test("vk: flag-only button, full-page list of flag+name+'+NN' rows with search: Country Code field + Phone", async ({ open, sim }) => {
+  const p = await open("vk.html");
+  await p.tap("#flag"); await p.wait(500); await p.tap("#q"); await p.tap("text=Chad"); await p.wait(500); await p.tap("#ph");
+  await fin(p, sim, ["countryCode", "phone"]);
+});
+test("bigmodel: '+86' button away from the phone box, list rows are Chinese names without codes: Country Code + Phone", async ({ open, sim }) => {
+  const p = await open("bigmodel2.html");
+  await p.tap("#cc"); await p.wait(500); await p.tap("text=智利"); await p.wait(500); await p.tap("#ph");
+  await fin(p, sim, ["countryCode", "phone"]);
+});
+test("nerdwallet variant: list rows are real links inside a <form>: still ONE Country Code + Phone", async ({ open, sim }) => {
+  const p = await open("newdoc2.html");
+  await p.tap("#cc"); await p.page.waitForURL("**/list2.html"); await p.wait(900);
+  await p.tap("#q"); await p.tap("text=Chile"); await p.page.waitForURL("**/newdoc2.html"); await p.wait(900);
+  await p.tap("#cc"); await p.page.waitForURL("**/list2.html"); await p.wait(900);
+  await p.tap("text=Chad"); await p.page.waitForURL("**/newdoc2.html"); await p.wait(900);
+  await p.tap("#ph");
+  await fin(p, sim, ["countryCode", "phone"]);
+});
 // ---- long lists
 test("sf-express bottom sheet with search: Country field + Country Code field + Phone, no extra steps", async ({ open, sim }) => {
   const p = await open("sheet.html");

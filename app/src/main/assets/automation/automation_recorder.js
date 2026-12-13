@@ -1,5 +1,5 @@
 /*
- * Automation Recorder v31
+ * Automation Recorder v32
  *
  * v31: tap-vs-swipe is decided by the FINGER only (moved > MOVE_PX, lifted far away, or browser took over the pan).
  *      Page / element scrolling never cancels a tap by itself, so auto carousels, marquees, scroll-linked pages and
@@ -36,7 +36,7 @@
         /\/cdn-cgi\/(challenge-platform|cf-challenge)|\/splashui\/challenge|\/captcha\/(arkose|challenge)/.test(p0)) return;
   } catch (_) {}
   const g = globalThis;
-  const VERSION = "v31";
+  const VERSION = "v32";
   const DEBUG = true;
 
   function log() {
@@ -127,20 +127,24 @@
   }
   // the popup's content says what the control is (dial codes -> country code, countries, currency codes); only a control that is still generic is retyped
   function typeFromContent(info, meta) {
-    if (!info.type || info.type === meta.type || !GENERIC_TYPE.test(String(meta.type || ""))) return;
-    log("popup content says " + info.type + " (the control was " + (meta.type || "generic") + ")");
-    meta.type = info.type;
-    sendUpdate(meta, "retype", { fieldType: info.type });
+    if (!GENERIC_TYPE.test(String(meta.type || ""))) return;
+    // a control that itself shows "+86" is a dial-code picker whatever its list is made of (names in Chinese, flags only, ...)
+    const type = (meta.openerText && dialOnly(meta.openerText)) ? "countryCode" : info.type;
+    if (!type || type === meta.type) return;
+    log("popup content says " + type + " (the control was " + (meta.type || "generic") + ")");
+    meta.type = type;
+    sendUpdate(meta, "retype", { fieldType: type });
   }
   function startSession(el, meta, opts) {
     if (SESSION) SESSION.end("another control tapped");
     opts = opts || {};
     const host = DD.controlOf(el);
     meta.el = el;
+    if (meta.openerText == null) meta.openerText = DD.valueOf(host);
     log("session start: host=<" + String(host.tagName || "").toLowerCase() + " class=" + String(host.className && host.className.baseVal != null ? host.className.baseVal : host.className || "").slice(0, 40) + "> type=" + (meta.type || "-") + " native=" + (host.tagName === "SELECT"));
     const sess = new DD.Session({
       host: host, type: meta.type, native: host.tagName === "SELECT", log: log, page: !!opts.page, openerUrl: opts.openerUrl,
-      onOpen: function (info) { DDHOSTS.set(host, meta); typeFromContent(info, meta); },
+      onOpen: function (info) { DDHOSTS.set(host, meta); clearToast(); typeFromContent(info, meta); },
       onResolve: function (r) { meta.chosen = r.value; sendUpdate(meta, "choice", { makeChoice: true, chosen: r.value }); },
       onEnd: function (reason, opened) { if (SESSION === sess) SESSION = null; if (IS_TOP && !opts.page) sendSession("end", meta); else if (opts.page) sendSession("end", meta); },
     });
@@ -809,6 +813,9 @@
 
   // ---- on-screen feedback: the badge sits on the tapped element ----
   let toastEl = null, toastTimer = null;
+  function clearToast() {
+    try { clearTimeout(toastTimer); if (toastEl && toastEl.parentNode) toastEl.parentNode.removeChild(toastEl); toastEl = null; } catch (_) {}
+  }
   function toast(msg, color, target) {
     if (!CFG.TOASTS) return;
     try {
@@ -1291,7 +1298,7 @@
           const r = SESSION.tap(path);
           ignore("IGNORED (" + src + "): " + (r.row ? "a value of the dropdown list" : "inside the dropdown list"), path[0]); return;
         }
-        if (who === "host") { ignore("IGNORED (" + src + "): the dropdown control again (same step)", path[0]); return; }
+        if (who === "host") { S.ignored++; log("IGNORED (" + src + "): the dropdown control again (same step)"); return; }
         SESSION.end("tap outside the popup");
       }
 
@@ -1411,7 +1418,7 @@
         if (known) {
           if (SESSION) SESSION.end("reopened");
           startSession(actual, known);
-          ignore("IGNORED (" + src + "): same dropdown opened again (fid " + known.fid + ")", actual); return;
+          S.ignored++; log("IGNORED (" + src + "): same dropdown opened again (fid " + known.fid + ")"); return;
         }
       }
       if (isChoice) inferredType = "choice";

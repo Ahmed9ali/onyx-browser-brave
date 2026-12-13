@@ -435,13 +435,16 @@ private fun HudRunSetupPanel() {
     val selectedGroups = AutomationEngine.hudSelectedGroups
     val selectedDefaultGroup = AutomationEngine.hudSelectedDefaultGroup
     val repeatCount = AutomationEngine.hudRunRepeatCount
+    val needsData = AutomationEngine.scriptNeedsData(script)
 
     HudContainer(title = "Setup Run", subtitle = script.name, onClose = { AutomationEngine.openScriptList() }) {
         
         Column(modifier = Modifier.verticalScroll(rememberScrollState()).weight(1f, fill = false)) {
             Text("Recurring Data", color = AutomationTheme.colors.text.primary, fontFamily = VarelaRound, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
-            if (selectedGroups.isEmpty()) {
+            if (selectedGroups.isEmpty() && !needsData) {
+                Text("This script needs no data: it only repeats the choices it remembers.", color = AutomationTheme.colors.text.secondary, fontSize = 13.sp)
+            } else if (selectedGroups.isEmpty()) {
                 Text("Data not selected. Edit script to assign data.", color = Color.Red, fontSize = 13.sp)
             } else {
                 Box(modifier = Modifier.fillMaxWidth().background(AutomationTheme.colors.backgrounds.background, RoundedCornerShape(8.dp)).padding(12.dp)) {
@@ -479,7 +482,7 @@ private fun HudRunSetupPanel() {
         }
         
         val missingGroups = selectedGroups.filter { VaultRepository.getGroup(it) == null }
-        val hasNoUnusedData = selectedGroups.isNotEmpty() && selectedGroups.none { VaultRepository.hasUnusedData(it) }
+        val hasNoUnusedData = needsData && selectedGroups.isNotEmpty() && selectedGroups.none { VaultRepository.hasUnusedData(it) }
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DdgSecondaryButton(text = "Edit Script", onClick = { AutomationEngine.openScriptEditor(script) }, modifier = Modifier.weight(1f))
@@ -487,7 +490,7 @@ private fun HudRunSetupPanel() {
                 text = "Run", 
                 onClick = { AutomationEngine.startSelectedScriptRun() }, 
                 modifier = Modifier.weight(1f), 
-                enabled = selectedGroups.isNotEmpty() && selectedGroups.any { VaultRepository.hasUnusedData(it) }
+                enabled = !needsData || (selectedGroups.isNotEmpty() && selectedGroups.any { VaultRepository.hasUnusedData(it) })
             )
         }
         

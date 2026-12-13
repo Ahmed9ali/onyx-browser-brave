@@ -176,7 +176,12 @@ object AutomationEngine {
     private val fidAlias = HashMap<String, String>()
     private fun fidOf(raw: String): String { val f = sanitizeString(raw, 60); return fidAlias[f] ?: f }
     // dropdown-type fields: one control = one step, however often it is opened
+    /** How long a failing step is given before it is skipped and the run goes on with the next step. */
+    private const val STEP_FAIL_WAIT_MS = 2_500L
     private val DD_TYPES = setOf("country", "countrycode", "state", "city", "currency")
+    private val ONCE_PER_PAGE = setOf("country", "countrycode", "currency")
+    private val stepPage = HashMap<String, String>()   // step.id -> the page (without #fragment) it was recorded on
+    private fun pageKey(u: String): String = u.substringBefore('#')
     private val stepOrigin = HashMap<String, String>()   // step.id -> page origin it was recorded on
     private var lastDdAt = 0L
     private var lastDdBase = ""
@@ -374,7 +379,7 @@ object AutomationEngine {
 
     fun launchScriptFromList(script: AutomationScript, context: Context, repeatCount: Int = 1) {
         Log.d(TAG, "launchScriptFromList: ${script.name}, groups=${script.groupNames}")
-        if (script.groupNames.isEmpty()) {
+        if (script.groupNames.isEmpty() && scriptNeedsData(script)) {
             Toast.makeText(context, "Script has no data assigned. Edit script first.", Toast.LENGTH_LONG).show()
             return
         }
@@ -457,9 +462,19 @@ object AutomationEngine {
         openScriptList()
     }
 
+    /**
+     * Does running [script] take values from a data group? Only fields without a fixed value do; a script made of choices
+     * (a remembered pick), checkboxes, fixed texts and clicks runs without any dataset.
+     */
+    fun scriptNeedsData(script: AutomationScript): Boolean = script.steps.any { st ->
+        if (st.kind != StepKind.Field || st.customValue.isNotBlank()) return@any false
+        val base = VaultRepository.splitOrdinal(st.fieldType).first
+        !(base.endsWith("checkbox") || base == "choice")
+    }
+
     fun startSelectedScriptRun() {
         val script = hudSelectedScript ?: return
-        if (hudSelectedGroups.isEmpty()) {
+        if (hudSelectedGroups.isEmpty() && scriptNeedsData(script)) {
             Toast.makeText(appContext, "Select a recurring data group first", Toast.LENGTH_SHORT).show()
             return
         }
@@ -883,7 +898,10 @@ object AutomationEngine {
                 val pool = if (base == "dobyear" || base == "dobmonth" || base == "dobday") "dob" + (if (ord > 1) ord.toString() else "") else slot
                 if (!CONFIRM_OF.containsKey(base)) needs[pool] = 1   // a confirm box repeats its e-mail / phone / password: no data of its own
             }
-            val firstProfile = VaultRepository.acquireMergedProfile(config.groupNames, config.mode, needs)
+            // a script with nothing to type from a dataset (only choices / clicks) runs with an empty profile
+            val firstProfile = if (needs.isEmpty()) VaultRepository.acquireMergedProfile(config.groupNames, config.mode, needs)
+                ?: ActiveAutomationProfile(consumed = emptyMap(), fields = emptyMap())
+            else VaultRepository.acquireMergedProfile(config.groupNames, config.mode, needs)
             if (firstProfile == null) {
                 updateStatus("All selected recurring groups are empty or used.")
                 _dataExhaustedState.postValue(true)
@@ -913,6 +931,7 @@ object AutomationEngine {
             markDoc(webView)
 
             var lastError = ""
+            var skippedSteps = 0
             var stepIdx = 0
             var segmentStart = 0       // first step since the last navigation: replayed if the page reloads under us
             var reloadRecoveries = 0
@@ -1144,13 +1163,14 @@ object AutomationEngine {
                 }
 
                 if (!stepOk) {
-                    val msg = ("Failed at step ${stepIdx + 1}: ${step.displayLabel}" +
+                    // One step that does not work (a date wheel that never answers, a field the page removed) must not throw away the
+                    // steps that would still work: wait a moment, skip it, carry on with the next one.
+                    val msg = ("Skipped step ${stepIdx + 1}: ${step.displayLabel}" +
                         if (lastError.isNotBlank()) " — $lastError" else "").take(160)
-                    Log.e(TAG, "runScriptExecution: $msg")
+                    Log.w(TAG, "runScriptExecution: $msg")
+                    skippedSteps++
                     updateStatus(msg)
-                    updateState(AutomationState.ERROR)
-                    removeExecutorScript()
-                    return
+                    delay(STEP_FAIL_WAIT_MS)
                 }
                 stepIdx = if (loopJumpTo >= 0) loopJumpTo else stepIdx + 1
             }
@@ -1159,7 +1179,7 @@ object AutomationEngine {
             completed++
             hudCompleted = completed
             updateProgress(completed, config.targetRepeatCount)
-            Log.d(TAG, "runScriptExecution: cycle complete $completed / ${config.targetRepeatCount}")
+            Log.d(TAG, "runScriptExecution: cycle complete $completed / ${config.targetRepeatCount} (skipped steps: $skippedSteps)")
             delay(500)
         }
 
@@ -1611,7 +1631,7 @@ object AutomationEngine {
 
     fun startRecording() {
         Log.d(TAG, "startRecording called. Current mode=$hudMode")
-        clearPendingSession(); fidAlias.clear(); stepOrigin.clear(); lastDdBase = ""   // a new recording never inherits a pending dropdown
+        clearPendingSession(); fidAlias.clear(); stepOrigin.clear(); stepPage.clear(); lastDdBase = ""   // a new recording never inherits a pending dropdown
         if (hudMode == HudMode.Recording) {
             currentWebView?.get()?.let { installRecorder(it) }
             hudRecordingPaused = false
@@ -1913,6 +1933,8 @@ object AutomationEngine {
                     it.kind == StepKind.Field && VaultRepository.splitOrdinal(it.fieldType).first == baseNow && sameFrame(it) && (
                         it.cssSelector == storedCss ||
                         (lbl.isNotBlank() && origin.isNotBlank() && stepOrigin[it.id] == origin && it.displayLabel.contains(lbl, true)) ||
+                        // a country / dial-code / currency picker exists once per page: reopened after its list page, the control shows the last pick
+                        (baseNow in ONCE_PER_PAGE && curUrl.isNotBlank() && stepPage[it.id] == pageKey(curUrl)) ||
                         (baseNow == lastDdBase && lastDdFrame == frameTag && now - lastDdAt < 1500L))
                 }
                 if (dup != null) {
@@ -1985,6 +2007,7 @@ object AutomationEngine {
                 }
             }
             stepOrigin[step.id] = originOf(curUrl)
+            stepPage[step.id] = pageKey(curUrl)
             hudRecordedSteps = hudRecordedSteps + step
             Log.d(TAG, "Recorded step #${step.sequenceIndex} kind=$stepKind label=$displayLabel")
             ackRecorder(seq, true, "#${step.sequenceIndex}" + if (frameHost.isNotBlank()) " (in frame)" else "")

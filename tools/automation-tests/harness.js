@@ -48,7 +48,8 @@ async function startServer(sim) {
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, "http://x");
     if (u.pathname === "/__event") { let b = ""; req.on("data", d => b += d); req.on("end", () => { res.setHeader("Access-Control-Allow-Origin", "*"); res.end(JSON.stringify(sim.handle(JSON.parse(b)))); }); return; }
-    if (u.pathname === "/__pending") { res.setHeader("Access-Control-Allow-Origin", "*"); res.end(sim.pendingFor(u.searchParams.get("url") || "")); return; }
+    // the app's bridge is one ordered queue: the answer comes after the page's last keepalive POST has been handled
+    if (u.pathname === "/__pending") { res.setHeader("Access-Control-Allow-Origin", "*"); setTimeout(() => res.end(sim.pendingFor(u.searchParams.get("url") || "")), 150); return; }
     const f = path.join(FIX, u.pathname === "/" ? "index.html" : u.pathname.slice(1));
     if (!f.startsWith(FIX) || !fs.existsSync(f)) { res.statusCode = 404; res.end("nf"); return; }
     res.setHeader("Content-Type", f.endsWith(".js") ? "text/javascript" : "text/html"); res.end(fs.readFileSync(f, "utf8").replace(/PORTX/g, String(server.address().port)));
@@ -60,7 +61,7 @@ async function startServer(sim) {
 async function open(browser, port, sim, name, opts = {}) {
   const ctx = await browser.newContext({ ...devices["Pixel 5"], ...(opts.ctx || {}) });
   const page = await ctx.newPage();
-  const errors = []; page.on("pageerror", e => errors.push(String(e))); page.on("console", m => { if (m.type() === "error") errors.push(m.text()); if (opts.verbose) console.log("   [page]", m.text().slice(0, 160)); });
+  const errors = []; page.on("pageerror", e => errors.push(String(e))); page.on("console", m => { if (m.type() === "error") errors.push(m.text()); if (opts.verbose || process.env.VERBOSE) console.log("   [page]", m.text().slice(0, 160)); });
   const origin = "http://127.0.0.1:" + port;
   await page.addInitScript(`window.AutomationBridge = { onElementRecorded: function (j) { try { fetch("${origin}/__event", { method: "POST", body: j, keepalive: true }); return true; } catch (e) { return false; } }, pendingSession: function (url) { try { var x = new XMLHttpRequest(); x.open("GET", "${origin}/__pending?url=" + encodeURIComponent(url), false); x.send(); return x.responseText || ""; } catch (e) { return ""; } } };`);
   await page.addInitScript(opts.exec ? EXEC : INJECT);

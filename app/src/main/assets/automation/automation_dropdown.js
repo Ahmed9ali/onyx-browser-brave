@@ -130,6 +130,12 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
 
   // ------------------------------------------------------------------ rows and popups
   // the largest group of repeated, short, visible items inside root. Rows are counted across sections (an A-Z index is never the list)
+  // a class token without its generated hash: "css-9gakcf-option" (the focused option) and "css-yt9ioa-option" are the same kind of row
+  function kindOf(c) {
+    const t = tokensOf(c)[0] || "";
+    const m = /^css-[a-z0-9]+-(.+)$/.exec(t);
+    return m ? m[1] : (/^css-[a-z0-9]+$/.test(t) ? "css" : t);
+  }
   function rowsOf(root, exclude) {
     let best = [];
     try {
@@ -142,7 +148,7 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
         const tx = textOf(c);
         if (!tx || tx.length > 90) continue;
         if (/^[A-Za-z#一-鿿]$/.test(tx)) continue;
-        const key = c.tagName + "." + (c.getAttribute("role") || "") + "." + (tokensOf(c)[0] || "") + "." + (c.parentElement ? c.parentElement.tagName : "");
+        const key = c.tagName + "." + (c.getAttribute("role") || "") + "." + kindOf(c) + "." + (c.parentElement ? c.parentElement.tagName : "");
         (groups[key] = groups[key] || []).push(c);
       }
       for (const key in groups) {
@@ -150,6 +156,13 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
         if (arr.length > best.length) best = arr;
       }
       best = best.filter(visible);
+      // the repeated item is the whole row (flag + name + "+355"), not the piece of it that happened to be grouped
+      for (let lift = 0; lift < 2 && best.length >= 2; lift++) {
+        const ps = best.map(function (x) { return x.parentElement; });
+        const ok = ps.every(function (q, i) { return q && q !== root && q !== document.body && q.tagName === ps[0].tagName && ps.indexOf(q) === i && q.children.length <= 8 && textOf(q).length <= 90 && !(exclude && (q.contains(exclude) || exclude.contains(q))); });
+        if (!ok) break;
+        best = ps;
+      }
     } catch (_) {}
     return best;
   }
@@ -210,7 +223,8 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
       const host = ctx.host;
       if (host && (root === host || (root.contains(host) && visible(host)))) return why("contains the opener");
       if ((root.getAttribute("role") || "") === "menu" || root.closest("[role=menu],nav")) return why("a menu, not a list of values");
-      if (root.querySelector("input[type=password],input[type=email],input[type=tel],textarea,select,form")) return why("has form fields");
+      const pickerPage = !!ctx.page && !!ctx.pickerType && PICKER_TYPES.test(String(ctx.pickerType));
+      if (root.querySelector(pickerPage ? "input[type=password],input[type=email],input[type=tel],textarea,select" : "input[type=password],input[type=email],input[type=tel],textarea,select,form")) return why("has form fields");
       const floating = ctx.page || floatingOf(root) || covers(root);
       if (!floating) return why("not a floating layer");
       const rows = rowsOf(root, host);
@@ -220,7 +234,7 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
       if (rows.some(function (r) { return (r.getAttribute("role") || "") === "menuitem"; })) return why("menu items");
       let tl = 0; rows.forEach(function (r) { tl += rowText(r).length; });
       if (tl / rows.length > 60) return why("rows are long text (" + Math.round(tl / rows.length) + ")");
-      if (rows.filter(isRealLink).length / rows.length >= 0.5) return why("rows are links to other pages");
+      if (!pickerPage && rows.filter(isRealLink).length / rows.length >= 0.5) return why("rows are links to other pages");
       if (rows.every(function (r) { return dateRow(rowText(r)); })) return why("rows are dates");
       // every option, offscreen ones too: siblings of the rows
       let count = rows.length;
@@ -259,7 +273,18 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
         if (inf && !seen.has(inf.root)) { seen.add(inf.root); found.push(inf); }
       }
     } catch (_) {}
-    found.sort(function (a, b) { return b.rows.length - a.rows.length; });
+    // a list opens next to the control that opened it (or covers the screen); a banner of links somewhere else never wins by row count
+    const hr = (function () { try { return ctx.host && ctx.host.isConnected && visible(ctx.host) ? ctx.host.getBoundingClientRect() : null; } catch (_) { return null; } })();
+    const gap = function (inf) {
+      if (!hr) return 0;
+      try {
+        if (covers(inf.root)) return 0;
+        const r = inf.root.getBoundingClientRect();
+        return Math.max(0, r.top - hr.bottom, hr.top - r.bottom);
+      } catch (_) { return 0; }
+    };
+    found.forEach(function (inf) { inf.near = gap(inf) <= 80; });
+    found.sort(function (a, b) { return (b.near ? 1 : 0) - (a.near ? 1 : 0) || b.rows.length - a.rows.length; });
     return found;
   }
 
@@ -319,10 +344,15 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
     };
     const onWin = function () { setTimeout(read, 250); };
     sel.addEventListener("change", read); sel.addEventListener("input", read); sel.addEventListener("blur", read); window.addEventListener("focus", onWin);
-    this._nativeOff = function () { sel.removeEventListener("change", read); sel.removeEventListener("input", read); sel.removeEventListener("blur", read); window.removeEventListener("focus", onWin); };
+    this._nativeOff = function () { document.removeEventListener("visibilitychange", onWin); sel.removeEventListener("change", read); sel.removeEventListener("input", read); sel.removeEventListener("blur", read); window.removeEventListener("focus", onWin); };
     this.timers.push(setTimeout(function () { self.end("timeout"); }, 120000));
     if (this.o.onOpen) this.o.onOpen(this.info);
     this.log("POPUP detected: native select options=" + this.info.count + " short=" + this.info.short);
+    // a select with ONE value: opening it can only mean choosing that value (the system dialog fires no change when the same value is
+    // picked again, so nothing else would ever tell us)
+    if (this.info.count === 1 && this.info.short) setTimeout(read, 0);
+    // the dialog closing is a signal too: the page becomes visible / focused again, or the next touch lands on the page
+    document.addEventListener("visibilitychange", onWin);
   };
   // who does this tap belong to? "popup" (inside the open list), "host" (the control again), or null (outside: not ours)
   Session.prototype.owner = function (path) {
