@@ -129,7 +129,10 @@
   function typeFromContent(info, meta) {
     if (!GENERIC_TYPE.test(String(meta.type || ""))) return;
     // a control that itself shows "+86" is a dial-code picker whatever its list is made of (names in Chinese, flags only, ...)
-    const type = (meta.openerText && dialOnly(meta.openerText)) ? "countryCode" : info.type;
+    // ... and so is any list opened by the control attached to the phone box: it chooses the calling code
+    let beside = false;
+    try { beside = !!(meta.el && (!info.type || info.type === "country") && !isTextField(meta.el) && nearPhoneInput(DD.controlOf(meta.el) || meta.el) && !/\b(country|region)\b/i.test(String(meta.displayLabel || meta.ariaLabel || ""))); } catch (_) {}
+    const type = ((meta.openerText && dialOnly(meta.openerText)) || beside) ? "countryCode" : info.type;
     if (!type || type === meta.type) return;
     log("popup content says " + type + " (the control was " + (meta.type || "generic") + ")");
     meta.type = type;
@@ -212,10 +215,9 @@
   const proto = HTMLElement.prototype;
   const currentFocus = proto.focus;
   const originalFocus = (currentFocus && currentFocus.__ddgOrig) ? currentFocus.__ddgOrig : currentFocus;
-  function wrappedFocus() {
-    if (S.active && !S.isPaused) return;
-    return originalFocus.apply(this, arguments);
-  }
+  // The keyboard is kept away with inputmode=none (suppressKeyboard). Programmatic focus() is NEVER swallowed: pages open their own
+  // lists from it (react-select, combobox widgets), and a list that can not open can not be recorded.
+  function wrappedFocus() { return originalFocus.apply(this, arguments); }
   wrappedFocus.__ddgOrig = originalFocus;
 
   // ---- helpers ----
@@ -1394,7 +1396,7 @@
         try {
           // the flag, the +NN text and the chevron are one control: judge the whole wrapper, not the piece that was touched
           const hh0 = DD.controlOf(actual), hostT = hh0 && hh0 !== actual ? hh0 : actual;
-          const ot0 = (hostT.innerText || hostT.textContent || "").replace(/\s+/g, " ").trim();
+          const ot0 = ((hostT.innerText || hostT.textContent || "") || DD.valueOf(hostT)).replace(/\s+/g, " ").trim();
           if (ot0.length <= 14 && /^(?:[^\d+\s]{0,6}\s?)?\+\s?\d{1,4}\)?(?:\s?[^\d\s]{0,2})?$/.test(ot0) && (nearPhoneInput(hostT) || nearPhoneInput(actual))) { log("classify: +NN opener beside a phone box -> countryCode (was " + inferredType + ")"); inferredType = "countryCode"; }
         } catch (_) {}
       }
@@ -1528,12 +1530,15 @@
       if (isTextField(actual)) lastTextCap = { el: actual, t: Date.now(), fid: payload.fid, css: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth };
 
       // a tap on a control that may be a dropdown starts the session that decides, by what appears next, whether it is one
+      let sessionStarted = false;
       if (!wheel && !isDatePart && DD.isCandidate(actual, inferredType)) {
+        sessionStarted = true;
         startSession(actual, { fid: payload.fid, type: inferredType === "choice" ? "" : inferredType, css: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth,
           displayLabel: payload.displayLabel, ariaLabel: payload.ariaLabel, placeholder: payload.placeholder });
       }
 
-      if (isTextField(actual)) { try { actual.blur(); } catch (_) {} }
+      // (a text box is only blurred to keep the keyboard away; the input of a dropdown must keep focus or the page closes its own list)
+      if (isTextField(actual) && !sessionStarted) { try { actual.blur(); } catch (_) {} }
     } catch (err) {
       warn("processEvent failed:", err && err.message);
     }
@@ -1686,7 +1691,8 @@
     on("click", track("click", function (e) { processEvent(e, "click"); }), cap);
 
     on("focusin", track("focusin", function (e) {
-      suppressKeyboard(e, true);
+      // blurring is for plain text boxes only: the input of a dropdown must keep focus or the page closes its own list
+      suppressKeyboard(e, !DD.isCandidate(e.target, ""));
       const t = e.target;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) processEvent(e, "focusin");
     }), cap);
@@ -1763,7 +1769,6 @@
       S.onReady = function () { ensureStyle(); };
       document.addEventListener("DOMContentLoaded", S.onReady, { once: true });
     }
-    HTMLElement.prototype.focus = wrappedFocus;
     bindListeners();
     evProto.stopPropagation = wrappedStop;
     evProto.stopImmediatePropagation = wrappedStopImm;

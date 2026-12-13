@@ -124,7 +124,11 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
   function valueOf(host) {
     try {
       if (host.tagName === "SELECT") { const o = host.options[host.selectedIndex]; return o ? String(o.text || o.label || o.value || "").replace(/\s+/g, " ").trim() : ""; }
-      return rowText(host);
+      // a select box built from a read-only <input value="+86"> shows its value there, not as text
+      const t = rowText(host);
+      if (t) return t;
+      const inp = host.tagName === "INPUT" ? host : host.querySelector && host.querySelector("input[readonly]:not([type=hidden])");
+      return inp && inp.readOnly ? String(inp.value || "").replace(/\s+/g, " ").trim() : "";
     } catch (_) { return ""; }
   }
 

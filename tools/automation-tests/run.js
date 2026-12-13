@@ -78,6 +78,25 @@ test("nerdwallet variant: list rows are real links inside a <form>: still ONE Co
   await p.tap("#ph");
   await fin(p, sim, ["countryCode", "phone"]);
 });
+test("bigmodel real shape: '+86' is a readonly input inside a select box, list of Chinese names", async ({ open, sim }) => {
+  const p = await open("bigmodel3.html");
+  await p.tap("#cc svg"); await p.wait(500); await p.tap("text=智利"); await p.wait(500); await p.tap("#ph");
+  await fin(p, sim, ["countryCode", "phone"]);
+});
+test("demoqa with the REAL react-select 3 bundle: State and City picks are choices", async ({ open, sim }) => {
+  const p = await open("reactselect3.html");
+  await p.tap("#state"); await p.wait(400); await p.tap("text=Haryana"); await p.wait(500);
+  await p.tap("#city"); await p.wait(400); await p.tap("text=Panipat"); await p.wait(500);
+  await p.tap("#submit");
+  await fin(p, sim, ["choice=Haryana", "choice=Panipat", "click"]);
+});
+test("demoqa order: fields above first, THEN State and City: picks never become dob2 / dob3 fields", async ({ open, sim }) => {
+  const p = await open("reactselect4.html");
+  await p.tap("#mob"); await p.wait(300); await p.tap("#dob"); await p.wait(500);
+  await p.tap("#state"); await p.wait(400); await p.tap("text=Haryana"); await p.wait(500);
+  await p.tap("#city"); await p.wait(400); await p.tap("text=Panipat"); await p.wait(500);
+  await fin(p, sim, ["phone", "dob", "choice=Haryana", "choice=Panipat"]);
+});
 // ---- long lists
 test("sf-express bottom sheet with search: Country field + Country Code field + Phone, no extra steps", async ({ open, sim }) => {
   const p = await open("sheet.html");
@@ -173,4 +192,22 @@ test("replay: full-page list replacing the view (SPA) -> Chile", async ({ open }
   need(r.ok, "executor said " + JSON.stringify(r)); need((await p.page.textContent("#ctry")) === "Chile", "control shows " + (await p.page.textContent("#ctry")));
   await p.close();
 });
+test("replay: wheels whose hidden date text moves the header but not the drawn wheel: month reaches 12 by real drags and the wheel agrees", async ({ open }) => {
+  const p = await open("wheel.html", { exec: true });
+  // the app's part of the work: real taps and real finger drags on request of the page script
+  const cdp = await p.page.context().newCDPSession(p.page);
+  const touch = (type, x, y) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+  let r = await p.exec("fill", { cssSelector: "#cm", xpath: "//*[@id='cm']", fieldType: "dobmonth", wanted: "13/12/1996", tag: "div" });
+  for (let i = 0; i < 60 && !r.ok && r.stage === "wheel"; i++) {
+    if (r.native) await p.page.touchscreen.tap(r.native.x, r.native.y);
+    else if (r.swipe) { const s = r.swipe; await touch("touchStart", s.x, s.y); for (let k = 1; k <= 10; k++) { await touch("touchMove", s.x, s.y + (s.y2 - s.y) * k / 10); await p.wait(16); } await p.wait(120); await touch("touchEnd", s.x, s.y2); }
+    await p.wait(400);
+    r = await p.exec("fill", { cssSelector: "#cm", xpath: "//*[@id='cm']", fieldType: "dobmonth", wanted: "13/12/1996", tag: "div", skipOpen: true });
+  }
+  await p.wait(500);
+  const st = await p.page.evaluate(() => ({ model: JSON.stringify(model), sel: document.querySelector("#cm .it.sel").textContent, hd: hd.textContent }));
+  need(r.ok, "executor said " + JSON.stringify(r) + " " + JSON.stringify(st)); need(st.sel === "12" && model_ok(st), "wheel shows " + JSON.stringify(st));
+  await p.close();
+});
+function model_ok(st) { return /"m":12/.test(st.model); }
 run(T, process.argv[2]);

@@ -1544,8 +1544,12 @@
           if (!d || !d.set) continue;
           d.set.call(inp, nv); dispatch(inp, "input"); dispatch(inp, "change");
           await sleep(350);
-          var h = headerPart(col, dp.kind);
-          if (h === dp.n) return true;
+          // The wheel itself must show the new value. The text above it is made from the same input just written, so it agrees with
+          // that write whatever the wheel does; a wheel left showing the old value while the page's date has changed is out of sync
+          // with it, and every later drag on it fights the page.
+          var ws = wheelState(col, dp.kind), h = headerPart(col, dp.kind);
+          var shown = (ws.center && ws.marked) ? ws.center.n : h;
+          if (shown === dp.n) return true;
           d.set.call(inp, v); dispatch(inp, "input"); dispatch(inp, "change");   // did not move the wheel: put it back
         }
       }
@@ -1557,7 +1561,12 @@
     var dp = datePart(p);
     if (!g.__ddgWheel || g.__ddgWheel.col !== col) g.__ddgWheel = { col: col, lastCenter: null, stuck: 0, synthDead: false, flip: false, swipes: 0, lastDist: null, gain: 1, lastReq: null, lastCur: null, sign: 0, rowH: 0, noMove: 0, rounds: 0, okHits: 0, lastNom: null, hist: [], cyc: 0, gainSmall: 0 };
     var W = g.__ddgWheel;
+    // This loop must end by itself well before the app gives up on the step (40 s): an abandoned loop keeps dragging the wheel
+    // while the next step starts, and the two fight over it. It also ends when a newer step has started.
+    var gen = g.__ddgGen, deadline = Date.now() + 30000;
     for (var it = 0; it < 120; it++) {
+      if (g.__ddgGen !== gen) { g.__ddgWheel = null; return { ok: false, err: "cancelled: a newer step started" }; }
+      if (Date.now() > deadline) { g.__ddgWheel = null; lockPage(false); return { ok: false, err: "the " + dp.kind + " wheel did not reach " + p.wanted + " in time" }; }
       var s = await settledState(col, dp.kind, W);
       // the wheel's real window: its list is often taller than what its clipping parent shows
       var cr = visibleRect(col), band = safeBand();
@@ -2235,6 +2244,7 @@
   async function local(kind, params) {
     g.__ddgHudTop = !!(params && params.hudTop);
     lockPage(false);
+    if (kind === "fill" || kind === "click" || kind === "pick") g.__ddgGen = (g.__ddgGen || 0) + 1;
     if (kind === "clickcheck") return await clickcheck();
     if (kind === "fill") return await fill(params);
     if (kind === "click") return await click(params);

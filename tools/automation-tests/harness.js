@@ -6,7 +6,7 @@ const { chromium, devices } = require("playwright");
 const ASSETS = path.join(__dirname, "../../app/src/main/assets/automation");
 const FIX = path.join(__dirname, "fixtures");
 const EXEC = ["automation_dropdown.js", "automation_executor.js"].map(f => fs.readFileSync(path.join(ASSETS, f), "utf8")).join("\n;\n");
-const INJECT = ["automation_dropdown.js", "automation_recorder.js"].map(f => fs.readFileSync(path.join(ASSETS, f), "utf8")).join("\n;\n");
+const INJECT = (process.env.INJECT_FILES ? process.env.INJECT_FILES.split(",") : ["automation_dropdown.js", "automation_recorder.js"]).map(f => fs.readFileSync(path.join(ASSETS, f), "utf8")).join("\n;\n");
 
 class EngineSim {
   constructor() { this.steps = []; this.pending = null; this.log = []; this.alias = {}; }
@@ -64,7 +64,7 @@ async function open(browser, port, sim, name, opts = {}) {
   const errors = []; page.on("pageerror", e => errors.push(String(e))); page.on("console", m => { if (m.type() === "error") errors.push(m.text()); if (opts.verbose || process.env.VERBOSE) console.log("   [page]", m.text().slice(0, 160)); });
   const origin = "http://127.0.0.1:" + port;
   await page.addInitScript(`window.AutomationBridge = { onElementRecorded: function (j) { try { fetch("${origin}/__event", { method: "POST", body: j, keepalive: true }); return true; } catch (e) { return false; } }, pendingSession: function (url) { try { var x = new XMLHttpRequest(); x.open("GET", "${origin}/__pending?url=" + encodeURIComponent(url), false); x.send(); return x.responseText || ""; } catch (e) { return ""; } } };`);
-  await page.addInitScript(opts.exec ? EXEC : INJECT);
+  if (!opts.plain) await page.addInitScript(opts.exec ? EXEC : INJECT);
   // the app polls the recorder: drain the top page's outbox, run each event through the engine, ack it
   let polling = true;
   const poll = (async () => {
