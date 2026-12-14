@@ -903,7 +903,7 @@ private fun stepSubtitle(step: RecordedStep): String = when {
     step.kind == StepKind.LoopEnd -> "Loop - repeats from the matching Start Loop"
     step.isLoop -> "Type: Loop (repeats a block of steps)"
     step.kind == StepKind.Field && step.fieldType == "choice" ->
-        if (step.dataKey.isNotBlank()) "Choice - from My Data: ${step.dataKey}" else "Choice - picks: ${step.buttonLabel.ifBlank { "(not set)" }}"
+        if (step.dataKey.isNotBlank()) "Choice - from My Data: ${step.dataKey}" else "Choice - picks: ${step.buttonLabel.replace("\u2016", ", ").ifBlank { "(not set)" }}"
     else -> "Type: ${step.kind.name}"
 }
 

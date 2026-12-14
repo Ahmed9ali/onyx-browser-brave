@@ -16,10 +16,24 @@
 (function (g) {
   "use strict";
   if (g.__ddgDD) return;
+  // Shadow roots created from now on are OPEN: a closed root hides its inner fields from every script outside it, so a form built from
+  // web components could be neither recorded nor filled. (Roots created before this ran stay as they are.)
+  try {
+    const proto = g.Element && g.Element.prototype, orig = proto && proto.attachShadow;
+    if (orig && !orig.__ddgOpen) {
+      const open = function (init) {
+        try { if (init && init.mode === "closed") init = Object.assign({}, init, { mode: "open" }); } catch (_) {}
+        return orig.call(this, init);
+      };
+      open.__ddgOpen = true;
+      proto.attachShadow = open;
+    }
+  } catch (_) {}
 const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argentina,armenia,australia,austria,azerbaijan,bahamas,bahrain,bangladesh,barbados,belarus,belgium,belize,benin,bhutan,bolivia,bosnia and herzegovina,botswana,brazil,brunei,bulgaria,burkina faso,burundi,cambodia,cameroon,canada,cape verde,chad,chile,china,colombia,comoros,congo,costa rica,croatia,cuba,cyprus,czech republic,czechia,denmark,djibouti,dominican republic,ecuador,egypt,el salvador,estonia,eswatini,ethiopia,fiji,finland,france,gabon,gambia,georgia,germany,ghana,greece,guatemala,guinea,guyana,haiti,honduras,hong kong,hungary,iceland,india,indonesia,iran,iraq,ireland,israel,italy,ivory coast,jamaica,japan,jordan,kazakhstan,kenya,kosovo,kuwait,kyrgyzstan,laos,latvia,lebanon,lesotho,liberia,libya,liechtenstein,lithuania,luxembourg,macau,madagascar,malawi,malaysia,maldives,mali,malta,mauritania,mauritius,mexico,moldova,monaco,mongolia,montenegro,morocco,mozambique,myanmar,namibia,nepal,netherlands,new zealand,nicaragua,niger,nigeria,north macedonia,norway,oman,pakistan,palestine,panama,papua new guinea,paraguay,peru,philippines,poland,portugal,puerto rico,qatar,romania,russia,rwanda,saudi arabia,senegal,serbia,seychelles,sierra leone,singapore,slovakia,slovenia,somalia,south africa,south korea,korea,south sudan,spain,sri lanka,sudan,suriname,sweden,switzerland,syria,taiwan,tajikistan,tanzania,thailand,togo,trinidad and tobago,tunisia,turkey,turkiye,turkmenistan,uganda,ukraine,united arab emirates,uae,united kingdom,uk,united states,usa,us,uruguay,uzbekistan,venezuela,vietnam,viet nam,yemen,zambia,zimbabwe".split(","));
   const MAX_CHOICE = 10;   // a list of this many values or fewer (all visible, no search box) is a SHORT list
   const SESSION_ARM_MS = 1500;   // a tap must open a popup (or navigate) within this time, otherwise it was an ordinary click
-  const SESSION_MAX_MS = 60000;  // a popup nobody touches is forgotten after this long
+  const SESSION_MAX_MS = 60000;
+  const SEP = "\u2016";           // joins the values of a MULTI-pick choice: "JavaScript\u2016Python"  // a popup nobody touches is forgotten after this long
 
   // ------------------------------------------------------------------ small helpers (no state)
   function textOf(el) { try { return (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim(); } catch (_) { return ""; } }
@@ -292,13 +306,75 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
     return found;
   }
 
+  function pickerLike(host, type) {
+    try {
+      if (type && PICKER_TYPES.test(String(type))) return true;
+      if (!host || !host.getAttribute) return false;
+      const role = (host.getAttribute("role") || "").toLowerCase(), hp = (host.getAttribute("aria-haspopup") || "").toLowerCase();
+      return host.tagName === "SELECT" || role === "combobox" || role === "listbox" || hp === "listbox" || hp === "true" || tokensOf(host).some(isSelectToken);
+    } catch (_) { return false; }
+  }
+  // A tap on a row of a list that belongs to a control, found from the tap alone (no popup scan involved): the row has visible siblings of
+  // its own kind and sits in a floating layer next to the control, or in the page the control navigated to. Used when the scan has not
+  // adopted the popup (a late scan, a banner that looked more like a list): a value of a list is NEVER an ordinary tap.
+  function listAround(el, host, o) {
+    try {
+      o = o || {};
+      let row = null, rows = [];
+      for (let q = el, d = 0; q && d < 8 && q !== document.body && q !== document.documentElement; d++, q = q.parentElement) {
+        const par = q.parentElement; if (!par) break;
+        const sibs = Array.prototype.filter.call(par.children, function (c) {
+          if (c.tagName !== q.tagName || !visible(c)) return false;
+          const t = rowText(c); if (!t || t.length > 90) return false;
+          return !c.querySelector("input:not([type=checkbox]):not([type=radio]),textarea,select");
+        });
+        if (sibs.length >= (pickerLike(host, o.type) ? 2 : 3) && sibs.indexOf(q) >= 0) { row = q; rows = sibs; break; }
+      }
+      if (!row) return null;
+      const par = row.parentElement;
+      const floating = floatingOf(par) || floatingOf(row);
+      const hostLive = !!(host && host.isConnected && visible(host));
+      const pageList = !!host && pickerLike(host, o.type) && (!hostLive || (o.startHref && location.href !== o.startHref));
+      if (!(floating || pageList || covers(par))) return null;
+      if (floating && host && (floating === host || floating.contains(host)) && hostLive) return null;
+      if (floating && floating.closest("[role=menu],nav")) return null;
+      if (rows.some(function (r) { return (r.getAttribute("role") || "") === "menuitem"; })) return null;
+      if (rows.every(function (r) { return dateRow(rowText(r)); })) return null;
+      if (!pageList && rows.filter(isRealLink).length / rows.length >= 0.5) return null;
+      if (hostLive && floating && !covers(floating)) {
+        const hr = host.getBoundingClientRect(), r = floating.getBoundingClientRect();
+        if (Math.max(0, r.top - hr.bottom, hr.top - r.bottom) > 200) return null;
+      }
+      const root = floating || par;
+      const info = { root: root, rows: rows, count: rows.length, scroll: scrolls(root, rows), search: searchIn(root, host), type: listType(rows) };
+      info.short = isShort(info);
+      return info;
+    } catch (_) { return null; }
+  }
+  // Does the control hold SEVERAL values at once (tags / ticks) rather than the last one? Looked at after a second, different pick.
+  function multiEvidence(info, host, prev, cur) {
+    try {
+      const root = info && info.root;
+      const msel = function (n) { return !!(n && n.getAttribute && n.getAttribute("aria-multiselectable") === "true"); };
+      if (msel(root) || msel(host) || (host && host.closest && msel(host.closest("[aria-multiselectable]")))) return true;
+      if (host && host.tagName === "SELECT") return !!host.multiple;
+      const rows = (info && info.rows) || [];
+      if (rows.some(function (r) { return !!(r.querySelector && r.querySelector("input[type=checkbox],[role=checkbox]")) || r.getAttribute("role") === "menuitemcheckbox"; })) return true;
+      const on = rows.filter(function (r) { return r.getAttribute("aria-selected") === "true" || r.getAttribute("aria-checked") === "true"; });
+      if (on.length >= 2) return true;
+      const ht = norm(rowText(host) || valueOf(host));
+      if (ht && prev && cur && ht.indexOf(norm(prev)) >= 0 && ht.indexOf(norm(cur)) >= 0) return true;
+    } catch (_) {}
+    return false;
+  }
+
   // ------------------------------------------------------------------ the session: one state machine per tapped control
   // arming  -> a tap on a candidate control; within SESSION_ARM_MS a popup shows up (or the view navigates), else it was a plain click
   // open    -> every tap inside the popup is consumed; a row tap resolves; closing / an outside tap ends the session
   // done
   // callbacks: onOpen(info) once when the popup is confirmed, onResolve({mode, value, info}) per pick, onEnd(reason)
   function Session(o) {
-    this.o = o; this.host = o.host; this.state = "arming"; this.info = null; this.picks = []; this.startedAt = Date.now();
+    this.o = o; this.host = o.host; this.state = "arming"; this.info = null; this.picks = []; this.sel = []; this.multi = false; this.last = ""; this.startedAt = Date.now();
     this.startHref = location.href; this.timers = []; this.obs = null; this.dead = false;
     const self = this;
     const ctx = this.ctx = { host: o.host, pickerType: o.type, log: o.log, page: !!o.page };
@@ -308,6 +384,7 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
     [0, 120, 450, 1100].forEach(function (ms) { self.timers.push(setTimeout(self._probe, ms)); });
     this.timers.push(setTimeout(function () { if (!self.dead && self.state === "arming") self.end("no popup opened: an ordinary click"); }, o.page ? 2600 : SESSION_ARM_MS));
     this.timers.push(setTimeout(function () { if (!self.dead) self.end("timeout"); }, SESSION_MAX_MS));
+    if (o.info) this._adopt(o.info);   // revived from a tap on a list the scan never adopted
   }
   Session.prototype.log = function (m) { if (this.o.log) this.o.log(m); };
   Session.prototype._adopt = function (info) {
@@ -324,7 +401,9 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
         const list = scanPopups(this.ctx);
         inf = list.length ? list[0] : null;
         // the view navigated inside the app (a full page list): the whole page is the popup
-        if (!inf && (location.href !== this.startHref || !visible(this.host))) inf = popupInfo(document.body, Object.assign({}, this.ctx, { page: true }));
+        // only a control that is a picker (typed country / code / state..., a select-like widget) can open a LIST PAGE: a "Next" button that
+        // navigates to a page of links is not a dropdown
+        if (!inf && pickerLike(this.host, this.o.type) && (location.href !== this.startHref || !visible(this.host))) inf = popupInfo(document.body, Object.assign({}, this.ctx, { page: true }));
       }
       if (inf) this._adopt(inf);
     } else if (this.state === "open" && this.info && !this.o.native) {
@@ -338,6 +417,17 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
     const self = this, sel = this.host; let lastSent = "";
     const read = function () {
       if (self.dead) return;
+      if (sel.multiple) {
+        // a select that holds SEVERAL values: all of them are the choice (a single-value select is handled below, unchanged)
+        const vals = Array.prototype.filter.call(sel.options || [], function (op) { return op.selected; }).map(function (op) { return String(op.text || op.label || op.value || "").replace(/\s+/g, " ").trim(); })
+          .filter(function (t, i, a) { return t && !PLACEHOLDER_RX.test(t) && a.indexOf(t) === i; });
+        if (!vals.length) return;
+        const joined = vals.join(SEP);
+        if (joined === lastSent) return; lastSent = joined; self.picks.push(joined);
+        const infoM = nativeInfo(sel);
+        if (infoM.short) self.o.onResolve({ mode: "choice", value: joined, values: vals, info: infoM });
+        return;
+      }
       const o = sel.options && sel.options[sel.selectedIndex];
       if (!o) return;
       const t = String(o.text || o.label || o.value || "").replace(/\s+/g, " ").trim();
@@ -375,6 +465,15 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
       if (this.o.page) return "popup";
       for (let i = 0; i < path.length; i++) if (path[i] === this.info.root || this.info.root.contains(path[i])) return "popup";
     }
+    // the tap is on a row of a list next to / replacing the control that the scan did not (or wrongly) adopt: still a value of its list
+    if (this.state === "arming" || this.state === "open") {
+      const inf = listAround(path[0], this.host, { startHref: this.startHref, type: this.o.type });
+      if (inf) {
+        this.log("POPUP found from the tapped row: rows=" + inf.rows.length + " short=" + inf.short);
+        if (this.state === "arming") this._adopt(inf); else this.info = inf;
+        return "popup";
+      }
+    }
     return null;
   };
   // a tap inside the popup: a row picks, anything else (search box, index letter, close) is consumed and adds nothing
@@ -395,9 +494,34 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
     if (this.lastPick === t && now - this.lastPickAt < 800) return { row: row, value: t };
     this.lastPick = t; this.lastPickAt = now;
     this.picks.push(t);
-    if (info.short) this.o.onResolve({ mode: "choice", value: t, info: info });
+    // a short list: the pick is the choice. A long list: the step stays a field and the pick adds nothing
+    if (info.short) this._pick(t, info, row);
     else this.log("long list: pick \"" + t + "\" adds nothing (rows=" + Math.max(info.rows.length, info.count) + " scroll=" + info.scroll + " search=" + !!info.search + ")");
     return { row: row, value: t };
+  };
+  // ONE pick. A single-pick control keeps only the last value (a new pick REPLACES it). A multi-pick control (tags, ticks, aria-multiselectable)
+  // keeps every value: a new pick is ADDED, and picking a value again takes it away. Never a new step, whatever the kind.
+  Session.prototype._pick = function (t, info, row) {
+    const self = this, emit = function (list) { self.o.onResolve({ mode: "choice", value: list.join(SEP), values: list.slice(), info: info }); };
+    const prev = this.last; this.last = t;
+    const has = function (list, v) { return list.some(function (x) { return norm(x) === norm(v); }); };
+    if (this.multi) {
+      if (has(this.sel, t)) this.sel = this.sel.filter(function (x) { return norm(x) !== norm(t); });
+      else this.sel.push(t);
+      if (this.sel.length) emit(this.sel);
+      return;
+    }
+    this.sel = [t];
+    emit(this.sel);   // single pick: exactly what it always did
+    const structural = multiEvidence(info, this.host, "", "");
+    if (structural) { this.multi = true; return; }
+    if (prev && norm(prev) !== norm(t)) {
+      const before = this.picks.filter(function (x, i, a) { return a.indexOf(x) === i; });
+      this.timers.push(setTimeout(function () {
+        if (self.dead || self.multi) return;
+        if (multiEvidence(self.info || info, self.host, prev, t)) { self.multi = true; self.sel = before.slice(); emit(self.sel); self.log("multi-pick control: values " + self.sel.join(" + ")); }
+      }, 300));
+    }
   };
   Session.prototype.end = function (reason) {
     if (this.dead) return; this.dead = true;
@@ -441,6 +565,6 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
     MAX_CHOICE: MAX_CHOICE, textOf: textOf, rowText: rowText, norm: norm, visible: visible, tokensOf: tokensOf, dateRow: dateRow, isRealLink: isRealLink, isTextBox: isTextBox,
     PLACEHOLDER_RX: PLACEHOLDER_RX, SEARCHY: SEARCHY, controlOf: controlOf, isCandidate: isCandidate, valueOf: valueOf, rowsOf: rowsOf, listType: listType,
     popupInfo: popupInfo, isShort: isShort, scanPopups: scanPopups, popupContaining: popupContaining, nativeInfo: nativeInfo,
-    Session: Session, waitPopup: waitPopup, findRow: findRow, searchIn: searchIn, COUNTRY_NAMES: COUNTRY_NAMES_SET,
+    Session: Session, SEP: SEP, listAround: listAround, multiEvidence: multiEvidence, waitPopup: waitPopup, findRow: findRow, searchIn: searchIn, COUNTRY_NAMES: COUNTRY_NAMES_SET,
   };
 })(typeof window !== "undefined" ? window : globalThis);

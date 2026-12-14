@@ -628,7 +628,7 @@ object AutomationEngine {
         return if (end < 0) s else s.substring(end + FRAME_SUFFIX.length)
     }
 
-    private fun fillParams(step: RecordedStep, value: String, humanize: Boolean, skipOpen: Boolean = false): JSONObject {
+    private fun fillParams(step: RecordedStep, value: String, humanize: Boolean, skipOpen: Boolean = false, multiIndex: Int = -1): JSONObject {
         val hints = listOf(step.placeholder, step.ariaLabel, step.displayLabel, step.fieldType)
             .map { it.trim() }.filter { it.isNotBlank() }.distinct()
         return JSONObject().apply {
@@ -642,6 +642,7 @@ object AutomationEngine {
             put("humanize", humanize)
             put("hudTop", hudPositionTop)
             if (skipOpen) put("skipOpen", true)
+            if (multiIndex >= 0) put("multiIndex", multiIndex)
         }
     }
 
@@ -777,6 +778,9 @@ object AutomationEngine {
         }
     }
 
+    /** joins the values of a multi-pick choice (must equal SEP in automation_dropdown.js) */
+    private val CHOICE_SEP = "\u2016"
+
     private val PICKER_BASES = setOf("country", "countrycode", "currency", "state", "choice", "dob", "dobyear", "dobmonth", "dobday")
 
     /** Looks at the text boxes typed earlier this pass; one that the page emptied meanwhile gets its value again. */
@@ -792,20 +796,35 @@ object AutomationEngine {
         }
     }
 
-    private suspend fun runFieldStep(webView: WebView, step: RecordedStep, value: String, humanize: Boolean): JSONObject {
+    /** A multi-pick choice holds several values joined by [CHOICE_SEP]: each one is picked in turn, the first from an empty selection. */
+    private suspend fun runFieldValues(webView: WebView, step: RecordedStep, value: String, humanize: Boolean): JSONObject {
+        if (!value.contains(CHOICE_SEP)) return runFieldStep(webView, step, value, humanize)
+        val values = value.split(CHOICE_SEP).map { it.trim() }.filter { it.isNotBlank() }
+        var last = JSONObject().put("ok", false).put("err", "no value to pick")
+        val failed = ArrayList<String>()
+        for ((i, v) in values.withIndex()) {
+            last = runFieldStep(webView, step, v, humanize, multiIndex = i)
+            if (!last.optBoolean("ok", false)) failed.add(v)
+            delay(250)
+        }
+        return if (failed.isEmpty()) JSONObject().put("ok", true)
+        else JSONObject().put("ok", false).put("err", "could not pick: " + failed.joinToString(", ") + " (" + last.optString("err") + ")")
+    }
+
+    private suspend fun runFieldStep(webView: WebView, step: RecordedStep, value: String, humanize: Boolean, multiIndex: Int = -1): JSONObject {
         val host = frameHostOf(step)
         var verifyHost = host
-        var res = execStep(webView, "fill", fillParams(step, value, humanize), host)
+        var res = execStep(webView, "fill", fillParams(step, value, humanize, multiIndex = multiIndex), host)
 
         // 1) The trigger of a custom list ignored dispatched clicks (the list never opened): tap it for real, then pick.
         if (!res.optBoolean("ok", false) && res.optString("stage") == "open") {
             val trigger = res.optJSONObject("native")
             if (trigger != null && nativeTap(webView, trigger)) {
                 delay(700)
-                res = execStep(webView, "fill", fillParams(step, value, humanize, skipOpen = true), host)
+                res = execStep(webView, "fill", fillParams(step, value, humanize, skipOpen = true, multiIndex = multiIndex), host)
                 if (!res.optBoolean("ok", false) && res.optJSONObject("native") == null && host != null) {
                     // The list may be drawn outside the frame that holds its trigger: look for it in the top page.
-                    val top = execStep(webView, "pick", fillParams(step, value, humanize), "")
+                    val top = execStep(webView, "pick", fillParams(step, value, humanize, multiIndex = multiIndex), "")
                     if (top.optBoolean("ok", false) || top.optJSONObject("native") != null) { res = top; verifyHost = null }
                 }
             } else {
@@ -827,7 +846,7 @@ object AutomationEngine {
             }
             if (!acted) break
             delay(150)   // the page script waits for the wheel to settle itself
-            res = execStep(webView, "fill", fillParams(step, value, humanize), host)
+            res = execStep(webView, "fill", fillParams(step, value, humanize, multiIndex = multiIndex), host)
         }
 
         // 1c) A long list (country codes) that will not scroll from script: real drags up the list, one page at a time
@@ -837,9 +856,9 @@ object AutomationEngine {
             val sw = res.optJSONObject("swipe") ?: break
             if (!nativeSwipe(webView, sw)) break
             delay(500)
-            res = execStep(webView, "fill", fillParams(step, value, humanize, skipOpen = true), host)
+            res = execStep(webView, "fill", fillParams(step, value, humanize, skipOpen = true, multiIndex = multiIndex), host)
             if (!res.optBoolean("ok", false) && res.optString("stage") != "scroll" && res.optJSONObject("native") == null && host != null) {
-                val top = execStep(webView, "pick", fillParams(step, value, humanize), "")
+                val top = execStep(webView, "pick", fillParams(step, value, humanize, multiIndex = multiIndex), "")
                 if (top.optBoolean("ok", false) || top.optJSONObject("native") != null || top.optString("stage") == "scroll") { res = top; verifyHost = null }
             }
         }
@@ -861,11 +880,15 @@ object AutomationEngine {
         return res
     }
 
+    /** steps skipped during the current run, shown when it finishes */
+    private val runSkipNotes = ArrayList<String>()
+
     private suspend fun runScriptExecution(
         script: AutomationScript,
         config: AutomationConfig,
         navigateFirstCycle: Boolean = true,
     ) {
+        runSkipNotes.clear()
         val webView = currentWebView?.get() ?: run {
             Log.e(TAG, "runScriptExecution: webView is null")
             return
@@ -989,7 +1012,7 @@ object AutomationEngine {
                         Log.d(TAG, "field step ${stepIdx + 1}: type=${step.fieldType} slot=${slotOf[stepIdx]} value=$valToFill")
                         if (config.humanize) delay(Random.nextLong(500, 3000))
 
-                        val res = runFieldStep(webView, step, valToFill, config.humanize)
+                        val res = runFieldValues(webView, step, valToFill, config.humanize)
                         val ok = res.optBoolean("ok", false)
                         if (!ok) {
                             lastError = res.optString("err").ifBlank { "no result from page (timeout)" }
@@ -1169,6 +1192,7 @@ object AutomationEngine {
                         if (lastError.isNotBlank()) " — $lastError" else "").take(160)
                     Log.w(TAG, "runScriptExecution: $msg")
                     skippedSteps++
+                    runSkipNotes.add("${stepIdx + 1}. ${step.displayLabel}")
                     updateStatus(msg)
                     delay(STEP_FAIL_WAIT_MS)
                 }
@@ -1184,7 +1208,8 @@ object AutomationEngine {
         }
 
         updateState(AutomationState.COMPLETED)
-        updateStatus("Finished $completed / ${config.targetRepeatCount}")
+        updateStatus("Finished $completed / ${config.targetRepeatCount}" +
+            if (runSkipNotes.isNotEmpty()) " - skipped ${runSkipNotes.size} step(s): " + runSkipNotes.joinToString("; ").take(160) else "")
         removeExecutorScript()
         webView.evaluateJavascript("try { window.__automation_active = false; } catch(_) {}", null)
         onAutomationFinished?.invoke(completed)
@@ -1817,7 +1842,7 @@ object AutomationEngine {
                 val fh = sanitizeString(obj.optString("frameHost", ""), 120)
                 val css = sanitizeString(obj.optString("cssSelector", ""), 500)
                 val key = if (fh.isNotBlank()) "$FRAME_PREFIX$fh$FRAME_SUFFIX$css" else css
-                val chosen = sanitizeString(obj.optString("chosen", ""), 90)
+                val chosen = sanitizeString(obj.optString("chosen", ""), 600)
                 // makeChoice: a small list (a few options, no scrolling) was opened and one option picked: whatever the tap was first
                 // recorded as (a button, "country code" by mistake...) is a CHOICE that remembers the option
                 val makeChoice = obj.optBoolean("makeChoice", false)

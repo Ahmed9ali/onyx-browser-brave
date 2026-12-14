@@ -192,10 +192,17 @@
     var st = stateOf(el);
     return st !== null ? st === want : checkSig(el) !== s0;
   }
+  function forceCheck(inp, want) {
+    var w = inp.ownerDocument.defaultView;
+    try { var d = Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype, "checked"); if (d && d.set) d.set.call(inp, !!want); else inp.checked = !!want; } catch (_) { try { inp.checked = !!want; } catch (_) {} }
+    try { inp.dispatchEvent(new w.Event("input", { bubbles: true, composed: true })); inp.dispatchEvent(new w.Event("change", { bubbles: true, composed: true })); } catch (_) {}
+  }
   async function setChecked(el, want, p) {
     var s0 = checkSig(el);
     if (stateOf(el) === want) return { ok: true, via: "already set" };
     var inp = boxInput(el);
+    // a DISABLED box ignores every click: it is put in the recorded state directly, the page is told with the same events a click sends
+    if (inp && inp.disabled) { forceCheck(inp, want); await sleep(200); if (stateOf(el) === want || inp.checked === want) return { ok: true, via: "disabled box set directly" }; }
     var targets = [];
     if (inp) targets.push(inp);
     targets.push(el);
@@ -249,12 +256,25 @@
     for (var i = 0; i < cands.length; i++) if (ok(cands[i][0], cands[i][1])) return { x: cands[i][0], y: cands[i][1] };
     return null;
   }
+  // "host >>> inner": walk the open shadow roots the recorder saw
+  function queryChain(css) {
+    var parts = String(css).split(" >>> "), root = document, el = null;
+    for (var i = 0; i < parts.length; i++) {
+      if (!root || !root.querySelector) return null;
+      el = root.querySelector(parts[i]);
+      if (!el) return null;
+      root = el.shadowRoot || null;
+    }
+    return el;
+  }
   function findElement(p) {
+    var inShadow = String(p.css || "").indexOf(" >>> ") >= 0;
     var tries = [
-      function () { return p.id ? document.getElementById(p.id) : null; },
-      function () { return p.css ? document.querySelector(p.css) : null; },
-      function () { return p.xpath ? document.evaluate(p.xpath, document, null, 9, null).singleNodeValue : null; },
-      function () { return p.name ? document.getElementsByName(p.name)[0] : null; }
+      function () { return p.id && !inShadow ? document.getElementById(p.id) : null; },
+      function () { return p.css ? (inShadow ? queryChain(p.css) : document.querySelector(p.css)) : null; },
+      function () { return p.xpath && !inShadow ? document.evaluate(p.xpath, document, null, 9, null).singleNodeValue : null; },
+      // a field inside a shadow root is never "the first element with that name" of the light DOM
+      function () { return p.name && !inShadow ? document.getElementsByName(p.name)[0] : null; }
     ];
     for (var i = 0; i < tries.length; i++) {
       try { var el = tries[i](); if (visibleLoose(el)) return el; } catch (_) {}
@@ -566,6 +586,13 @@
       if (bestSel) { el = bestSel.sel; hit = bestSel.hit; via = "other select"; }
     }
     if (!hit) return { ok: false, err: "no option matches " + p.wanted + " (" + selectOptionSample(el) + ")" };
+    if (el.multiple) {
+      // a multi-pick select: the recorded values are chosen one after the other; the first one starts from an empty selection
+      if (!p.multiIndex) Array.prototype.forEach.call(el.options, function (o) { o.selected = false; });
+      hit.opt.selected = true;
+      dispatch(el, "input"); dispatch(el, "change");
+      return hit.opt.selected ? { ok: true, via: "multi select" } : { ok: false, err: "select would not take " + (hit.opt.label || hit.opt.text) };
+    }
     var ok = setNativeSelect(el, hit.opt);
     return ok ? { ok: true, via: via } : { ok: false, err: "select would not change to " + (hit.opt.label || hit.opt.text) };
   }
@@ -2141,7 +2168,9 @@
       if (dyn) return { el: clickable(dyn), via: "dynamic" };
       var s = bySelectors(), t = byText();
       if (s) {
-        if (!labels.length || !text(s.el) || textMatches(s.el, false)) return { el: clickable(s.el), via: s.via };
+        // a tick box / radio carries its words in its label (its own "text" is the default value "on")
+        var lbEl = checkLike(s.el) && lower(s.el.tagName) === "input" ? ((s.el.labels && s.el.labels[0]) || s.el.closest("label")) : null;
+        if (!labels.length || (lbEl ? (!text(lbEl) || textMatches(lbEl, false)) : (!text(s.el) || textMatches(s.el, false)))) return { el: clickable(s.el), via: s.via };
         if (t) return { el: t, via: "text" };
         // the recorded selector now points at a control with other text ("Continue with Email" instead of "Create account"):
         // wait for the right one before settling for it
@@ -2194,8 +2223,14 @@
       // check enabled / disabled AT CLICK TIME (the fields were just filled, the page may still be enabling the control)
       if (choiceIn) {
         var cw = Date.now();
-        while (choiceIn.disabled && Date.now() - cw < 4000) await sleep(200);
-        if (choiceIn.disabled) return J({ ok: false, err: 'the choice "' + choiceName + '" is still disabled after 4 s' });
+        while (choiceIn.disabled && Date.now() - cw < 1500) await sleep(200);
+        if (choiceIn.disabled) {
+          // still disabled: the recorded tap is performed anyway. A radio becomes selected, a tick box flips, and the page is told.
+          var wasOn = choiceIn.checked;
+          forceCheck(choiceIn, lower(choiceIn.type) === "radio" ? true : !wasOn);
+          await sleep(150);
+          return J({ ok: true, via: "disabled choice set directly" });
+        }
       } else {
         var isOff = function () { return !!(el.disabled || el.getAttribute("aria-disabled") === "true"); };
         if (isOff()) {

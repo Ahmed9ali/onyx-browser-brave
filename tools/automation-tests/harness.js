@@ -24,7 +24,7 @@ class EngineSim {
       const st = this.steps.find(s => s.fid === o.fid);
       if (!st) { this.log.push("update for unknown fid " + o.fid); return [false, "no step for this fid"]; }
       if (o.op === "choice") { st.kind = "Field"; st.type = "choice"; st.value = o.chosen; if (this.pending && this.pending.fid === o.fid) this.pending = null; }
-      else if (o.op === "retype") { st.kind = "Field"; st.type = o.fieldType; }
+      else if (o.op === "retype") { st.kind = "Field"; st.type = o.fieldType; (st.retypes = st.retypes || []).push(o.fieldType); }
       return [true, "updated"];
     }
     if (this.steps.some(s => s.fid === o.fid)) return [false, "same dropdown"];

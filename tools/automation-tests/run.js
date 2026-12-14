@@ -97,6 +97,41 @@ test("demoqa order: fields above first, THEN State and City: picks never become 
   await p.tap("#city"); await p.wait(400); await p.tap("text=Panipat"); await p.wait(500);
   await fin(p, sim, ["phone", "dob", "choice=Haryana", "choice=Panipat"]);
 });
+
+// ---- v25: picks never become steps, multi-pick, types
+test("slow list (opens 2 s after the tap, 2 rows): the row tapped afterwards is still a value, not a step", async ({ open, sim }) => {
+  const p = await open("slowlist.html");
+  await p.tap("#c"); await p.wait(2600); await p.tap("text=Panipat"); await p.wait(500);
+  await fin(p, sim, ["choice=Panipat"]);
+});
+test("list closes on pointerup, the late click lands under the finger: ONE choice, nothing else", async ({ open, sim }) => {
+  const p = await open("closeonup.html");
+  await p.tap("#s"); await p.wait(300); await p.tap("text=Haryana"); await p.wait(500);
+  await fin(p, sim, ["choice=Haryana"]);
+});
+test("native <select multiple>: every selected value is ONE choice (not just the last)", async ({ open, sim }) => {
+  const p = await open("multisel.html");
+  await p.tap("#m"); await p.page.selectOption("#m", ["Python"]); await p.wait(400);
+  await p.page.selectOption("#m", ["Python", "Java"]); await p.wait(400);
+  await fin(p, sim, ["choice=Python\u2016Java"]);
+});
+test("custom multi-pick (values stay in the control): picks ADD to one choice; custom single-pick: a new pick REPLACES", async ({ open, sim }) => {
+  const p = await open("custommulti.html");
+  await p.tap("#mc"); await p.tap("text=Python"); await p.wait(400); await p.tap("text=Go"); await p.wait(600);
+  await p.tap("#sc"); await p.tap("text=Pro"); await p.wait(600); await p.tap("#sc"); await p.tap("text=Team"); await p.wait(600);
+  await fin(p, sim, ["choice=Python\u2016Go", "choice=Team"]);
+});
+test("a phone box elsewhere in a big form does not turn an ordinary dropdown into a country code", async ({ open, sim }) => {
+  const p = await open("flyxo.html");
+  await p.tap("#d1"); await p.tap("text=Aircraft Ownership"); await p.wait(500);
+  if ((sim.steps[0].retypes || []).length) throw new Error("the dropdown was retyped as " + sim.steps[0].retypes.join(","));
+  await fin(p, sim, ["choice=Aircraft Ownership"]);
+});
+test("label beats name attribute (Nickname), date placeholders / Start date are dates, a tick wrapper is the checkbox", async ({ open, sim }) => {
+  const p = await open("forms2.html");
+  await p.tap("#nn"); await p.tap("#dt"); await p.tap("#sd"); await p.tap("#dt"); await p.tap("#wrap"); await p.wait(500);
+  await fin(p, sim, ["nickname", /^dob/, /^dob/, /checkbox/]);
+});
 // ---- long lists
 test("sf-express bottom sheet with search: Country field + Country Code field + Phone, no extra steps", async ({ open, sim }) => {
   const p = await open("sheet.html");
@@ -210,4 +245,46 @@ test("replay: wheels whose hidden date text moves the header but not the drawn w
   await p.close();
 });
 function model_ok(st) { return /"m":12/.test(st.model); }
+
+// ---- v25 replay: disabled controls, multi-pick, shadow DOM
+test("replay: a DISABLED radio and a DISABLED checkbox are set like any other (the radio used to fail)", async ({ open }) => {
+  const p = await open("disabled2.html", { exec: true });
+  const a = await p.exec("click", { id: "r", css: "#r", labels: ["Disabled radio button"] });
+  const b = await p.exec("click", { id: "c", css: "#c", labels: ["Read-only checkbox"] });
+  await p.wait(300);
+  need(a.ok, "radio: " + JSON.stringify(a)); need(b.ok, "checkbox: " + JSON.stringify(b));
+  need(await p.page.evaluate(() => document.getElementById("r").checked), "the disabled radio is not selected");
+  need(await p.page.evaluate(() => document.getElementById("c").checked), "the disabled checkbox is not ticked");
+  await p.close();
+});
+test("replay: a multi-pick select gets exactly the recorded values", async ({ open }) => {
+  const p = await open("multisel.html", { exec: true });
+  await p.page.selectOption("#m", ["C#"]);   // a stale selection that must be cleared
+  const a = await p.exec("fill", { id: "m", css: "#m", fieldType: "choice", wanted: "Python", tag: "select", multiIndex: 0 });
+  const b = await p.exec("fill", { id: "m", css: "#m", fieldType: "choice", wanted: "Java", tag: "select", multiIndex: 1 });
+  need(a.ok && b.ok, JSON.stringify([a, b]));
+  const got = await p.page.evaluate(() => Array.from(document.getElementById("m").selectedOptions).map(o => o.text).join(","));
+  need(got === "Python,Java", "selected: " + got);
+  await p.close();
+});
+test("shadow DOM: the field inside the shadow root is recorded with its own selector and replayed there, not into the light-DOM field with the same name", async ({ open, sim }) => {
+  const p = await open("shadow2.html");
+  await p.tap("input[type=email]"); await p.wait(500);
+  const st = sim.steps[0]; need(st && /\s>>>\s/.test(st.css), "css " + (st && st.css));
+  const css = st.css; await p.close();
+  const q = await open("shadow2.html", { exec: true });
+  const r = await q.exec("fill", { name: "email", css: css, fieldType: "email", wanted: "a@b.co", tag: "input" });
+  need(r.ok, JSON.stringify(r));
+  const inner = await q.page.evaluate(() => window.__sr.querySelector("input[name=email]").value);
+  const top = await q.page.evaluate(() => document.getElementById("topmail").value);
+  need(inner === "a@b.co" && top === "", "inner=" + inner + " top=" + top);
+  await q.close();
+});
+
+test("a Next button that opens a page of links is a click; the links tapped on that page are clicks, never a 'choice' of Next", async ({ open, sim }) => {
+  const p = await open("navnext.html");
+  await p.tap("#next"); await p.wait(800); await p.tap("#ph"); await p.wait(400);
+  await fin(p, sim, ["click", "click"]);
+});
+
 run(T, process.argv[2]);

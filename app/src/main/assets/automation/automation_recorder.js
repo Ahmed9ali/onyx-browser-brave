@@ -36,7 +36,7 @@
         /\/cdn-cgi\/(challenge-platform|cf-challenge)|\/splashui\/challenge|\/captcha\/(arkose|challenge)/.test(p0)) return;
   } catch (_) {}
   const g = globalThis;
-  const VERSION = "v32";
+  const VERSION = "v33";
   const DEBUG = true;
 
   function log() {
@@ -113,8 +113,10 @@
   const FID_BASE = "f" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
   const newFid = function () { return FID_BASE + "-" + (++fidCounter); };
   const DDHOSTS = new WeakMap();   // control host -> {fid, ...}: once a popup proved it is a dropdown, opening it again never adds a step
+  const FIELDREC = new WeakMap();   // field element -> fid of the step it became
   const OTPFID = new WeakMap();    // code-box group -> fid (every box of one code is ONE step)
   let SESSION = null;              // the one open dropdown session
+  let RECENT = null;               // the last control whose tap opened no list we could see
   const GENERIC_TYPE = /^(|text|unknown|clickonly|choice)$/;
   function sendUpdate(meta, op, extra) {
     const upd = Object.assign({ kind: "Update", op: op, fid: meta.fid, cssSelector: meta.css, xpath: meta.xpath, frameHost: meta.frameHost, frameDepth: meta.frameDepth,
@@ -131,7 +133,9 @@
     // a control that itself shows "+86" is a dial-code picker whatever its list is made of (names in Chinese, flags only, ...)
     // ... and so is any list opened by the control attached to the phone box: it chooses the calling code
     let beside = false;
-    try { beside = !!(meta.el && (!info.type || info.type === "country") && !isTextField(meta.el) && nearPhoneInput(DD.controlOf(meta.el) || meta.el) && !/\b(country|region)\b/i.test(String(meta.displayLabel || meta.ariaLabel || ""))); } catch (_) {}
+    let openerOk = true;
+    try { const ot = String(meta.openerText || "").replace(/[\uD83C][\uDDE6-\uDDFF]/g, "").replace(/\s+/g, " ").trim(); openerOk = !ot || ot.length <= 6 || dialOnly(ot); if (meta.el && meta.el.matches && meta.el.matches("button[type=submit],input[type=submit]")) openerOk = false; } catch (_) {}
+    try { beside = !!(openerOk && meta.el && (!info.type || info.type === "country") && !isTextField(meta.el) && besidePhoneBox(DD.controlOf(meta.el) || meta.el) && !/\b(country|region)\b/i.test(String(meta.displayLabel || meta.ariaLabel || ""))); } catch (_) {}
     const type = ((meta.openerText && dialOnly(meta.openerText)) || beside) ? "countryCode" : info.type;
     if (!type || type === meta.type) return;
     log("popup content says " + type + " (the control was " + (meta.type || "generic") + ")");
@@ -146,13 +150,18 @@
     if (meta.openerText == null) meta.openerText = DD.valueOf(host);
     log("session start: host=<" + String(host.tagName || "").toLowerCase() + " class=" + String(host.className && host.className.baseVal != null ? host.className.baseVal : host.className || "").slice(0, 40) + "> type=" + (meta.type || "-") + " native=" + (host.tagName === "SELECT"));
     const sess = new DD.Session({
-      host: host, type: meta.type, native: host.tagName === "SELECT", log: log, page: !!opts.page, openerUrl: opts.openerUrl,
+      host: host, type: meta.type, native: host.tagName === "SELECT", log: log, page: !!opts.page, openerUrl: opts.openerUrl, info: opts.info,
       onOpen: function (info) { DDHOSTS.set(host, meta); clearToast(); typeFromContent(info, meta); },
       onResolve: function (r) { meta.chosen = r.value; sendUpdate(meta, "choice", { makeChoice: true, chosen: r.value }); },
-      onEnd: function (reason, opened) { if (SESSION === sess) SESSION = null; if (IS_TOP && !opts.page) sendSession("end", meta); else if (opts.page) sendSession("end", meta); },
+      onEnd: function (reason, opened) {
+        if (SESSION === sess) SESSION = null;
+        // a tap that opened nothing we could see: keep the control, a row of a list near it may still be tapped
+        RECENT = opened ? null : { meta: meta, el: el, host: host, t: Date.now(), href: location.href };
+        if (IS_TOP && !opts.page) sendSession("end", meta); else if (opts.page) sendSession("end", meta);
+      },
     });
     SESSION = sess;
-    if (IS_TOP && !opts.page) sendSession("open", meta);
+    if (IS_TOP && !opts.page && !opts.info) sendSession("open", meta);
   }
   // the list is a page of its own (nerdwallet): the app remembers the control that was tapped, this fresh page continues the session
   function resumePageSession() {
@@ -245,13 +254,30 @@
     return true;
   }
 
+  // The tree an element lives in: the document, or the open shadow root that holds it. A selector is unique only inside its own tree;
+  // counting in the document made a field inside a shadow root look like the (different) light-DOM field with the same name.
+  let CSS_ROOT = document;
+  function rootOf(el) { try { const r = el.getRootNode && el.getRootNode(); return r && r.nodeType === 11 && r.host ? r : document; } catch (_) { return document; } }
   function countMatches(sel) {
-    try { return document.querySelectorAll(sel).length; } catch (_) { return 0; }
+    try { return CSS_ROOT.querySelectorAll(sel).length; } catch (_) { return 0; }
   }
 
   // ---- selectors ----
+  // Inside shadow DOM the selector is the chain of hosts and the inner selector, joined with " >>> " (the executor walks it the same way).
   function getCssSelector(el) {
     if (!el || el.nodeType !== 1) return "";
+    const parts = [];
+    let cur = el, guard = 0;
+    while (cur && guard++ < 6) {
+      const root = rootOf(cur);
+      CSS_ROOT = root;
+      parts.unshift(cssWithin(cur));
+      cur = root === document ? null : root.host;
+    }
+    CSS_ROOT = document;
+    return parts.join(" >>> ");
+  }
+  function cssWithin(el) {
     const tag = el.nodeName.toLowerCase();
 
     if (stableId(el.id)) {
@@ -303,6 +329,7 @@
 
   function getXPath(el) {
     if (!el || el.nodeType !== 1) return "";
+    if (rootOf(el) !== document) return "";   // an XPath cannot enter a shadow root
     if (stableId(el.id) && el.id.indexOf('"') === -1) return '//*[@id="' + el.id + '"]';
 
     const tag = el.tagName.toLowerCase();
@@ -495,6 +522,22 @@
     return false;
   }
   function selectIsDialSafe(el) { try { return el.tagName === "SELECT" && selectIsDial(el); } catch (_) { return false; } }
+  // The control sits in the SAME compact row as the phone box (flag + number). A phone box somewhere in the same big form does not make
+  // every dropdown of that form a country-code picker.
+  function besidePhoneBox(el) {
+    const PH_RX = /phone|mobile|tel\b|手机|手機|电话|電話|号码|號碼|휴대폰|전화/i;
+    let q = el.parentElement;
+    for (let d = 0; q && d < 3 && q !== document.body; d++, q = q.parentElement) {
+      const r = q.getBoundingClientRect();
+      if (r.height > 100) return false;
+      const ins = q.querySelectorAll("input:not([type='hidden']):not([type='checkbox']):not([type='radio']):not([type='password'])");
+      for (let k = 0; k < ins.length && k < 4; k++) {
+        const ii = ins[k];
+        if (ii.type === "tel" || PH_RX.test((ii.getAttribute("placeholder") || "") + " " + (ii.getAttribute("aria-label") || "") + " " + (ii.getAttribute("name") || "") + " " + (ii.id || ""))) return true;
+      }
+    }
+    return false;
+  }
   function nearPhoneInput(el) {
     let cur = el.parentElement;
     const dialText = dialOnly((el.innerText || el.textContent || "").trim());
@@ -536,6 +579,16 @@
     if (dpart === "month") return "dobMonth";
     if (dpart === "day") return "dobDay";
     if (dpart === "year") return "dobYear";
+    {
+      // what the PERSON reads (label / placeholder) beats the page's internal name="fullname" attribute
+      let labN = ""; try { labN = getLabel(el) || ""; } catch (_) {}
+      const readN = (labN + " " + (el.getAttribute("placeholder") || "") + " " + (el.getAttribute("aria-label") || "")).toLowerCase();
+      if ((tag === "input" || tag === "textarea") && /\b(nick\s*name|alias|display\s*name|screen\s*name)\b/.test(readN) && !/\b(e-?mail|password)\b/.test(readN)) return "nickname";
+      // a date typed into a box: "dd/mm/yyyy", "Start date", "End date", "Check-in"
+      const ph0 = String(el.getAttribute("placeholder") || "").trim();
+      if ((tag === "input") && (/^(dd|mm|yyyy|yy|d|m)\s*[\/\-.]\s*(dd|mm|yyyy|yy|d|m)(\s*[\/\-.]\s*(dd|mm|yyyy|yy))?$/i.test(ph0) ||
+          /\b((start|end|from|to|check[\s-]?in|check[\s-]?out|arrival|departure|issue|expiry|expiration)\s*date|date\s*(from|to)|dates?)\b/.test(readN)) && !/\b(birth|dob)\b/.test(readN) && type !== "password") return "dob";
+    }
     const hasPhoneSibling = !!(el.parentElement && el.parentElement.querySelector("input[type='tel'],input[autocomplete^='tel'],input[name*='phone' i]"));
     const isTextInput = tag === "input" || tag === "textarea";
     // a (read-only) box that only holds a dial code: "+91"
@@ -1226,7 +1279,8 @@
         } catch (_) {}
       }
     }
-    if (!actual) return null;
+    if (!actual) { const wc0 = wrapperControl(path[0]); return wc0 || null; }
+    if (!/^(INPUT|TEXTAREA|SELECT|BUTTON|A|LABEL)$/.test(actual.tagName)) { const wc1 = wrapperControl(actual); if (wc1) return wc1; }
 
     // v30: the flag / "+91" / chevron of a dial-code picker is one control (never the phone box next to it)
     try {
@@ -1259,6 +1313,21 @@
     return actual;
   }
 
+  // A custom tick box / radio is drawn by a wrapper, label or span around a (often hidden) <input type=checkbox|radio>: a tap anywhere on that
+  // wrapper is a tap on the box. Only when the wrapper holds exactly ONE such input and no other control.
+  function wrapperControl(start) {
+    try {
+      for (let q = start, d = 0; q && d < 3 && q !== document.body; d++, q = q.parentElement) {
+        const r = q.getBoundingClientRect();
+        if (r.width > 520 || r.height > 140) return null;
+        const boxes = q.querySelectorAll("input[type=checkbox],input[type=radio]");
+        if (boxes.length === 1 && !q.querySelector("button,a[href],select,textarea,input:not([type=checkbox]):not([type=radio]):not([type=hidden])")) return boxes[0];
+        if (boxes.length > 1) return null;
+      }
+    } catch (_) {}
+    return null;
+  }
+
   // v21: every drop is now visible on screen (grey toast with the reason)
   function ignore(msg, target) {
     S.ignored++;
@@ -1267,10 +1336,28 @@
   }
 
   const lastTap = { t: 0, x: -1, y: -1 };
+  // ONE physical tap arrives as pointerup, touchend and click. The first of them decides; the others are the same tap. On a busy page the
+  // click can arrive AFTER the list closed and land on the control underneath (the State box now showing "Haryana"): it must never become a step.
+  const handled = { t: 0, x: -1e9, y: -1e9 };
+  function tapPoint(e) {
+    try {
+      const ct = e.changedTouches && e.changedTouches[0];
+      if (ct) return { x: ct.clientX, y: ct.clientY };
+      if (typeof e.clientX === "number") return { x: e.clientX, y: e.clientY };
+    } catch (_) {}
+    return null;
+  }
   function processEvent(e, src) {
     try {
       if (!S.active) return;
       if (S.isPaused) { ignore("IGNORED (" + src + "): recorder paused"); return; }
+      if (src !== "focusin") {
+        const pt = tapPoint(e), nowG = Date.now();
+        if (pt) {
+          if (nowG - handled.t < 900 && Math.abs(pt.x - handled.x) <= 16 && Math.abs(pt.y - handled.y) <= 16) { S.ignored++; log("IGNORED (" + src + "): the same tap, already handled"); return; }
+          handled.t = nowG; handled.x = pt.x; handled.y = pt.y;
+        }
+      }
 
       const path = pathOf(e);
       if (!path.length) { ignore("IGNORED (" + src + "): no target"); return; }
@@ -1302,6 +1389,17 @@
         }
         if (who === "host") { S.ignored++; log("IGNORED (" + src + "): the dropdown control again (same step)"); return; }
         SESSION.end("tap outside the popup");
+      }
+      if (!SESSION && RECENT && Date.now() - RECENT.t < 90000 && RECENT.meta && RECENT.el && RECENT.el.isConnected) {
+        // the list opened after the control's session gave up (slow page): its rows are still values, not new steps
+        const inf = DD.listAround(path[0], RECENT.host, { startHref: RECENT.href, type: RECENT.meta.type });
+        if (inf) {
+          log("a tap on a row of a list that opened late: back to the control's session");
+          const rc = RECENT; RECENT = null;
+          startSession(rc.el, rc.meta, { info: inf });
+          const who2 = SESSION && SESSION.owner(path);
+          if (who2 === "popup") { const r2 = SESSION.tap(path); ignore("IGNORED (" + src + "): " + (r2.row ? "a value of the dropdown list" : "inside the dropdown list"), path[0]); return; }
+        }
       }
 
       let wheel = null;
@@ -1485,6 +1583,10 @@
           const o = sel.options[sel.selectedIndex]; return o ? (o.text || o.label || o.value || "").replace(/\s+/g, " ").trim().slice(0, 90) : "";
         } catch (_) { return ""; }
       };
+      // a box / tick that already is a step of this recording: tapping it again (to dismiss a suggestion, to move the caret) adds nothing
+      if (!wheel && kind === "Field" && (tag === "input" || tag === "textarea" || tag === "select") && FIELDREC.has(actual)) {
+        S.ignored++; log("IGNORED (" + src + "): this field is already a step (fid " + FIELDREC.get(actual) + ")"); return;
+      }
       const otpG = wheel ? null : otpBoxes(actual);
       const fidNow = (otpG && OTPFID.get(otpG.container)) || newFid();
       if (otpG) OTPFID.set(otpG.container, fidNow);
@@ -1527,6 +1629,7 @@
       S.pending.set(payload.seq, { el: actual, label: payload.displayLabel || tag });
       if (S.pending.size > 30) S.pending.delete(S.pending.keys().next().value);
       sendToBridge(payload, actual);
+      if (!wheel && kind === "Field") FIELDREC.set(actual, payload.fid);
       if (isTextField(actual)) lastTextCap = { el: actual, t: Date.now(), fid: payload.fid, css: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth };
 
       // a tap on a control that may be a dropdown starts the session that decides, by what appears next, whether it is one
@@ -1692,7 +1795,8 @@
 
     on("focusin", track("focusin", function (e) {
       // blurring is for plain text boxes only: the input of a dropdown must keep focus or the page closes its own list
-      suppressKeyboard(e, !DD.isCandidate(e.target, ""));
+      const real = (pathOf(e)[0]) || e.target;   // inside a shadow root the event target is the host, the real box is first in the path
+      suppressKeyboard(e, !DD.isCandidate(real, ""));
       const t = e.target;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) processEvent(e, "focusin");
     }), cap);
