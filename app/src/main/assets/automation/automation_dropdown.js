@@ -75,6 +75,15 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
     if (el.tagName !== "INPUT") return !!el.isContentEditable;
     return !/^(checkbox|radio|submit|reset|button|image|file|range|color|hidden)$/i.test(el.type || "");
   }
+  // a text-entry control that is part of a FORM (a phone box, an SMS-code box), not the search box of a list
+  function textFields(root) {
+    const out = [];
+    try {
+      const ins = root.querySelectorAll("input,textarea,[contenteditable=true]");
+      for (let i = 0; i < ins.length; i++) { const x = ins[i]; if (isTextBox(x) && visible(x)) out.push(x); }
+    } catch (_) {}
+    return out;
+  }
   const SEARCHY = /search|搜索|查找|find|filter|国家|地区|区号/i;
 
   // ------------------------------------------------------------------ identity: ONE host element per control
@@ -170,8 +179,10 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
         (groups[key] = groups[key] || []).push(c);
       }
       for (const key in groups) {
-        const arr = groups[key].filter(function (x) { return !groups[key].some(function (y) { return y !== x && y.contains(x); }); });
+        const arr = groups[key].filter(function (x) { return !groups[key].some(function (y) { return y !== x && y.contains(x); }); }).filter(visible);   // hidden pieces (an empty-state note) are not rows
         if (arr.length > best.length) best = arr;
+        // a search that left ONE match: the row itself, not the box around it (several rows keep the old whole-row rule)
+        else if (arr.length === 1 && best.length === 1 && best[0] !== arr[0] && best[0].contains(arr[0])) best = arr;
       }
       best = best.filter(visible);
       // the repeated item is the whole row (flag + name + "+355"), not the piece of it that happened to be grouped
@@ -243,8 +254,12 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
       if ((root.getAttribute("role") || "") === "menu" || root.closest("[role=menu],nav")) return why("a menu, not a list of values");
       const pickerPage = !!ctx.page && !!ctx.pickerType && PICKER_TYPES.test(String(ctx.pickerType));
       if (root.querySelector(pickerPage ? "input[type=password],input[type=email],input[type=tel],textarea,select" : "input[type=password],input[type=email],input[type=tel],textarea,select,form")) return why("has form fields");
-      const floating = ctx.page || floatingOf(root) || covers(root);
+      // a view that merely REPLACED the content (a "Next" button that moved on to the next screen of a form) is a page, not a list. Only a
+      // control that is a picker (a typed country / code / state, a select-like widget) can open a list page that is not a floating layer.
+      const real = floatingOf(root);
+      const floating = ctx.page || real || covers(root);
       if (!floating) return why("not a floating layer");
+      if (!ctx.page && !real && textFields(root).length >= 2) return why("a form view (several text fields), not a list");
       const rows = rowsOf(root, host);
       if (rows.length < 2) return why("fewer than 2 rows (" + rows.length + ")");
       if (rows.length === 2 && !(ctx.pickerType && PICKER_TYPES.test(String(ctx.pickerType)))) return why("2 rows but the opener is not a drop-down");
@@ -258,6 +273,9 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
       let count = rows.length;
       try { const par = rows[0].parentElement; if (par) { const sib = Array.prototype.filter.call(par.children, function (c) { return c.tagName === rows[0].tagName; }).length; if (sib > count) count = sib; } } catch (_) {}
       const info = { root: root, rows: rows, count: count, scroll: scrolls(root, rows), search: searchIn(root, host), type: listType(rows) };
+      // not a floating layer: the view was REPLACED. That is a list page only when a picker opened it (its type, or what its rows are made of:
+      // countries, dial codes, currencies); a "Next" that moved on to a screen of pills / links is just a click
+      if (!ctx.page && !real && !pickerLike(host, ctx.pickerType) && !PICKER_TYPES.test(info.type || "")) return why("the view was replaced by ordinary content, not a list of values");
       info.short = isShort(info);
       return info;
     } catch (e) { return why("error " + e); }
@@ -335,12 +353,17 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
       const floating = floatingOf(par) || floatingOf(row);
       const hostLive = !!(host && host.isConnected && visible(host));
       const pageList = !!host && pickerLike(host, o.type) && (!hostLive || (o.startHref && location.href !== o.startHref));
-      if (!(floating || pageList || covers(par))) return null;
+      // a screen-wide block of fields is never a list: only a floating layer or the list page of a picker is
+      if (!(floating || pageList)) return null;
       if (floating && host && (floating === host || floating.contains(host)) && hostLive) return null;
       if (floating && floating.closest("[role=menu],nav")) return null;
       if (rows.some(function (r) { return (r.getAttribute("role") || "") === "menuitem"; })) return null;
       if (rows.every(function (r) { return dateRow(rowText(r)); })) return null;
       if (!pageList && rows.filter(isRealLink).length / rows.length >= 0.5) return null;
+      // ticks, radios and boxes of a form are controls, not rows (a floating multi-select menu keeps its tick rows)
+      if (!floating && rows.some(function (r) { return !!(r.querySelector && r.querySelector("input,textarea,select,[role=checkbox],[role=radio]")); })) return null;
+      if (!floating && el.closest && el.closest("input,textarea,select,[role=checkbox],[role=radio],[role=switch]")) return null;
+      if (floating && textFields(floating).length >= 2) return null;
       if (hostLive && floating && !covers(floating)) {
         const hr = host.getBoundingClientRect(), r = floating.getBoundingClientRect();
         if (Math.max(0, r.top - hr.bottom, hr.top - r.bottom) > 200) return null;
@@ -408,9 +431,22 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
       if (inf) this._adopt(inf);
     } else if (this.state === "open" && this.info && !this.o.native) {
       const r = this.info.root, closed = !r.isConnected || !visible(r) || (this.o.page ? false : (r === document.body && visible(this.host)));
-      if (closed) this.end("the popup closed");
+      if (closed) { if (!this._rerendered()) this.end("the popup closed"); }
       else if (this.o.page && this.o.openerUrl && location.href === this.o.openerUrl) this.end("back on the opener page");
     }
+  };
+  // Some pages throw the list's container away and build a new one while it is scrolled (lazy flags, virtual lists): that is the SAME list,
+  // not a closed one. A popup of values next to the control (or covering the screen) that shows up in its place is adopted.
+  Session.prototype._rerendered = function () {
+    try {
+      if (this.o.page || this.o.native) return false;
+      const gone = !this.info.root.isConnected;
+      const list = scanPopups(this.ctx);
+      const inf = list.find(function (x) { return x.near || covers(x.root); });
+      if (!inf || (!gone && inf.root === this.info.root)) return false;
+      this.info = inf; this.log("the list was re-rendered by the page: still the same session (rows=" + inf.rows.length + ")");
+      return true;
+    } catch (_) { return false; }
   };
   // native <select>: its list is the system's own dialog; the value is read when it closes
   Session.prototype._native = function () {
@@ -461,9 +497,15 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
       const inf = popupContaining(path[0], this.ctx);
       if (inf) { this._adopt(inf); }
     }
+    if (this.state === "open" && this.info && !this.o.page && !this.info.root.isConnected) this._rerendered();
     if (this.state === "open" && this.info) {
-      if (this.o.page) return "popup";
-      for (let i = 0; i < path.length; i++) if (path[i] === this.info.root || this.info.root.contains(path[i])) return "popup";
+      // the screen moved on (a "Next" view with phone / code boxes): the popup is gone, whatever it was
+      if (!this.o.page && textFields(this.info.root).length >= 2 && !floatingOf(this.info.root)) { this.end("the view became a form"); return null; }
+      // a text box inside the popup is its search box or it is a field of its own; only the search box belongs to the list
+      const fld = path[0] && path[0].closest && path[0].closest("input,textarea,[contenteditable=true]");
+      const isField = !!fld && isTextBox(fld) && fld !== searchIn(this.info.root, this.host);
+      if (this.o.page) return isField && textFields(document.body).length >= 2 ? null : "popup";
+      for (let i = 0; i < path.length; i++) if (path[i] === this.info.root || this.info.root.contains(path[i])) { if (isField && textFields(this.info.root).length >= 2) return null; return "popup"; }
     }
     // the tap is on a row of a list next to / replacing the control that the scan did not (or wrongly) adopt: still a value of its list
     if (this.state === "arming" || this.state === "open") {
@@ -494,9 +536,13 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
     if (this.lastPick === t && now - this.lastPickAt < 800) return { row: row, value: t };
     this.lastPick = t; this.lastPickAt = now;
     this.picks.push(t);
-    // a short list: the pick is the choice. A long list: the step stays a field and the pick adds nothing
-    if (info.short) this._pick(t, info, row);
-    else this.log("long list: pick \"" + t + "\" adds nothing (rows=" + Math.max(info.rows.length, info.count) + " scroll=" + info.scroll + " search=" + !!info.search + ")");
+    // a short list: the pick is the choice. A list that takes SEVERAL values (tags / ticks / aria-multiselectable) is a multi-choice however
+    // long it is. A single-pick long list: the step stays a field and the pick adds nothing
+    if (info.short || this.multi || multiEvidence(info, this.host, "", "")) this._pick(t, info, row);
+    else {
+      this.log("long list: pick \"" + t + "\" adds nothing (rows=" + Math.max(info.rows.length, info.count) + " scroll=" + info.scroll + " search=" + !!info.search + ")");
+      this._longPick(t, info);
+    }
     return { row: row, value: t };
   };
   // ONE pick. A single-pick control keeps only the last value (a new pick REPLACES it). A multi-pick control (tags, ticks, aria-multiselectable)
@@ -522,6 +568,21 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
         if (multiEvidence(self.info || info, self.host, prev, t)) { self.multi = true; self.sel = before.slice(); emit(self.sel); self.log("multi-pick control: values " + self.sel.join(" + ")); }
       }, 300));
     }
+  };
+  // a long list: nothing is recorded for ONE pick. If a SECOND, different pick leaves BOTH values in the control (tags, "Alabama, Alaska"),
+  // the control takes several values: from then on it is a multi-choice that holds all the picks.
+  Session.prototype._longPick = function (t, info) {
+    const self = this, prev = this.lastLong; this.lastLong = t;
+    if (!prev || norm(prev) === norm(t)) return;
+    const seen = this.picks.filter(function (x, i, a) { return a.indexOf(x) === i; });
+    this.timers.push(setTimeout(function () {
+      if (self.dead || self.multi) return;
+      if (multiEvidence(self.info || info, self.host, prev, t)) {
+        self.multi = true; self.sel = seen.slice();
+        self.log("multi-pick control (long list): values " + self.sel.join(" + "));
+        self.o.onResolve({ mode: "choice", value: self.sel.join(SEP), values: self.sel.slice(), info: self.info || info });
+      }
+    }, 350));
   };
   Session.prototype.end = function (reason) {
     if (this.dead) return; this.dead = true;

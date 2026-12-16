@@ -1263,6 +1263,36 @@
 
   // automation_dropdown.js: wait for the popup the control opened, then click the row whose normalized text is the wanted value.
   // A long list with a search box: type the value first, the list filters. Returns null when the model finds no popup / row.
+  // The country written in the language of the page ("Australia" -> "澳大利亚" on a Chinese list), so a search box
+  // that only knows local names still finds it. Languages come from the page itself: lang attribute, the browser's
+  // languages and the script of the visible text. Empty when the field is not a country or nothing differs.
+  function localCountryNames(p, doc) {
+    if (!p || (p.fieldType !== "country" && p.fieldType !== "countrycode")) return [];
+    var code = countryOf(String(p.wanted == null ? "" : p.wanted).replace(/^\+?\d+$/, ""));
+    if (!code) return [];
+    doc = doc || document;
+    var langs = [], add = function (l) { if (l && langs.indexOf(l) < 0) langs.push(l); };
+    try { add((doc.documentElement.lang || "").trim()); } catch (_) {}
+    try { var t = ((doc.body && doc.body.innerText) || "").slice(0, 4000);
+      if (/[\u3040-\u30ff]/.test(t)) add("ja");
+      if (/[\uac00-\ud7af]/.test(t)) add("ko");
+      if (/[\u4e00-\u9fff]/.test(t)) { add("zh-CN"); add("zh-TW"); }
+      if (/[\u0400-\u04ff]/.test(t)) add("ru");
+      if (/[\u0600-\u06ff]/.test(t)) add("ar");
+      if (/[\u0e00-\u0e7f]/.test(t)) add("th");
+      if (/[\u0590-\u05ff]/.test(t)) add("he");
+      if (/[\u0370-\u03ff]/.test(t)) add("el");
+    } catch (_) {}
+    try { (navigator.languages || []).forEach(add); } catch (_) {}
+    var out = [], base = String(p.wanted || "").toLowerCase();
+    langs.forEach(function (l) {
+      try {
+        var nm = new Intl.DisplayNames([l], { type: "region" }).of(code);
+        if (nm && nm !== code && nm.toLowerCase() !== base && out.indexOf(nm) < 0) out.push(nm);
+      } catch (_) {}
+    });
+    return out;
+  }
   async function typeSearch(box, v) {
     var win = box.ownerDocument.defaultView;
     try { box.focus(); } catch (_) {}
@@ -1281,6 +1311,13 @@
     if (!row && info.search) {
       await typeSearch(info.search, wanted);
       row = DD.findRow({ rows: DD.rowsOf(info.root, trigger) }, wanted);
+      if (!row) {
+        var locs = localCountryNames(p, trigger.ownerDocument);
+        for (var li = 0; li < locs.length && !row; li++) {
+          await typeSearch(info.search, locs[li]);
+          row = DD.findRow({ rows: DD.rowsOf(info.root, trigger) }, locs[li]);
+        }
+      }
     }
     if (!row) return null;
     var before = DD.valueOf(trigger);
@@ -1739,27 +1776,48 @@
   }
 
   var RADIO_SYN = { male: ["male", "man", "m", "boy", "mr", "he"], female: ["female", "woman", "f", "girl", "ms", "mrs", "miss", "she"], other: ["other", "non binary", "nonbinary", "non-binary", "prefer not to say", "unspecified", "x"] };
+  function isRadioEl(n) { return !!n && n.nodeType === 1 && ((lower(n.tagName) === "input" && lower(n.type) === "radio") || (n.getAttribute && lower(n.getAttribute("role")) === "radio")); }
+  // the words of one option: its <label>, aria-label, the text right after it, or the wrapper that holds only it
+  function radioLabelOf(r) {
+    try {
+      var lb = (r.labels && r.labels[0]) || (r.closest && r.closest("label"));
+      var t = lb ? text(lb) : "";
+      if (!t) t = r.getAttribute("aria-label") || "";
+      if (!t && lower(r.tagName) !== "input") t = text(r);
+      if (!t) {
+        var out = "", n = r.nextSibling;
+        for (var i = 0; n && i < 6; i++, n = n.nextSibling) {
+          if (n.nodeType === 3) out += n.textContent;
+          else if (n.nodeType === 1) { if (/^(input|br|select|textarea|button|p|div|table|ul|ol|li|fieldset)$/.test(lower(n.tagName))) break; out += " " + (n.textContent || ""); }
+        }
+        t = out;
+      }
+      if (!t) { var w = r.parentElement; for (var d = 0; w && d < 3; d++, w = w.parentElement) { if (w.querySelectorAll("input:not([type=hidden])").length !== 1) break; t = text(w); if (t) break; } }
+      return String(t || "").replace(/\s+/g, " ").trim();
+    } catch (_) { return ""; }
+  }
+  // the radios of the group the recorded one belongs to: same name, else the radiogroup / fieldset, else the nearest container holding several
+  function radioGroupMembers(el) {
+    try {
+      var root = (el.getRootNode && el.getRootNode()) || document, nm = lower(el.tagName) === "input" ? el.getAttribute("name") : "", m = [];
+      if (nm) m = Array.prototype.slice.call((el.form || root).querySelectorAll("input[type=radio]")).filter(function (r) { return r.getAttribute("name") === nm; });
+      if (m.length < 2) { var rg = el.closest && el.closest("[role=radiogroup],fieldset"); if (rg) m = Array.prototype.slice.call(rg.querySelectorAll("input[type=radio],[role=radio]")).filter(isRadioEl); }
+      if (m.length < 2) for (var q = el.parentElement, d = 0; q && d < 5 && q !== document.body; d++, q = q.parentElement) { var mm = Array.prototype.slice.call(q.querySelectorAll("input[type=radio],[role=radio]")).filter(isRadioEl); if (mm.length >= 2) { m = mm; break; } }
+      return m.length >= 2 ? m : [];
+    } catch (_) { return []; }
+  }
+  // the option of the group that the data (or the recorded choice) names: by its words first, then its value, then the usual synonyms (Male / M / man)
   function radioByValue(el, wanted) {
     try {
-      var w = canon(wanted).replace(/\s+/g, " ").trim(), grp = [];
-      var scope = el.form || document;
-      var nm = el.getAttribute("name");
-      grp = nm ? Array.prototype.slice.call(scope.querySelectorAll('input[type=radio]')).filter(function (r) { return r.getAttribute("name") === nm; }) : [];
-      if (grp.length < 2) return null;
+      var w = canon(wanted).replace(/\s+/g, " ").trim(), grp = radioGroupMembers(el);
+      if (grp.length < 2 || !w) return null;
+      var info = grp.map(function (r) { var lt = canon(radioLabelOf(r)).replace(/\s+/g, " ").trim(); return { r: r, lt: lt, vv: canon(r.value || r.getAttribute("data-value") || ""), words: lt.split(/[^a-z0-9]+/).filter(Boolean) }; });
+      var hit = info.filter(function (x) { return x.lt === w; })[0] || info.filter(function (x) { return x.vv === w; })[0];
+      if (hit) return hit.r;
       var ws = [w];
       Object.keys(RADIO_SYN).forEach(function (k) { if (RADIO_SYN[k].indexOf(w) >= 0) ws = ws.concat(RADIO_SYN[k]); });
-      var best = null;
-      grp.forEach(function (r) {
-        if (best) return;
-        var lb = (r.labels && r.labels[0]) || r.closest("label");
-        var lt = canon(lb ? text(lb) : "").replace(/\s+/g, " ").trim(), vv = canon(r.value || "");
-        var words = lt.split(/[^a-z0-9]+/).filter(Boolean);
-        for (var i = 0; i < ws.length; i++) {
-          var x = ws[i];
-          if (lt === x || vv === x || words.indexOf(x) >= 0 && x.length > 1) { best = r; return; }
-        }
-      });
-      return best;
+      for (var j = 0; j < info.length; j++) for (var i = 0; i < ws.length; i++) { var x = ws[i]; if (info[j].lt === x || info[j].vv === x || (info[j].words.indexOf(x) >= 0 && x.length > 1)) return info[j].r; }
+      return null;
     } catch (_) { return null; }
   }
   // The control that holds an input which is only the keyboard handle of a custom select (react-select, downshift...).
@@ -1860,6 +1918,16 @@
     var fo = await findInOpenList(p, sb);
     if (!fo) { await sleep(700); fo = await findInOpenList(p, sb); }
     if (!fo) fo = rowByText(sb, q);
+    if (!fo) {
+      // nothing matched the English name: the list may be in another language - search with the local name
+      var locs = localCountryNames(p, sb.ownerDocument);
+      for (var li = 0; li < locs.length && !fo; li++) {
+        desc.set.call(sb, ""); dispatch(sb, "input");
+        desc.set.call(sb, locs[li]); dispatch(sb, "input"); dispatch(sb, "change");
+        await sleep(500);
+        fo = await findInOpenList(p, sb) || rowByText(sb, locs[li]);
+      }
+    }
     if (fo) return await clickOption(fo, sb, p);
     await enterKey(sb);   // many search boxes take the first match on Enter
     return null;
@@ -1940,23 +2008,40 @@
     return read() === digits ? { ok: true } : { ok: false, err: "the code boxes show \"" + read() + "\" instead of the code" };
   }
 
+  // Every kind of step brings its element into view before touching it (a person scrolls to a field before filling it): the page may lazy-load
+  // what is below the fold, and a control under the fold / the HUD cannot be tapped for real. Only an element that is not fully on screen scrolls.
+  async function bringIntoView(el) {
+    try {
+      if (!el || !el.getBoundingClientRect) return;
+      var r = el.getBoundingClientRect(), w = el.ownerDocument.defaultView || window;
+      if (r.width < 1 && r.height < 1) return;   // a hidden box (custom tick box): nothing to look at
+      var vh = w.innerHeight || 0, vw = w.innerWidth || 0;
+      if (r.top >= 8 && r.bottom <= vh - 8 && r.left >= 0 && r.right <= vw) return;
+      el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      await sleep(180);
+    } catch (_) {}
+  }
   async function fill(p) {
     var started = Date.now(), el = null;
     while (Date.now() - started < ELEMENT_WAIT_MS && !el) { el = findElement(p); if (!el) await sleep(250); }
     if (!el) return J({ ok: false, err: "field not found" });
+    await bringIntoView(el);
     try { await ensureEnabled(el); } catch (_) {}
     try {
       var tag = lower(el.tagName), type = lower(el.type), wanted = String(p.wanted == null ? "" : p.wanted);
       // a verification code: ONE box, or one small box per digit
       if (/^otp\d*$/.test(lower(p.fieldType || "")) && (tag === "input" || tag === "textarea")) return J(await fillOtp(el, wanted));
       // a radio group recorded as one "gender" step: tick the option the DATA names ("Female"), not only the one tapped while recording
-      if (lower(el.type) === "radio" && wanted && !/^(true|false|1|0|on|off)$/i.test(wanted.trim())) {
+      // (a radio group recorded as a CHOICE: "1", "0", "on" are option names there, never true / false)
+      var radioChoice = lower(p.fieldType || "") === "choice" && isRadioEl(el);
+      if (isRadioEl(el) && wanted && (radioChoice || !/^(true|false|1|0|on|off)$/i.test(wanted.trim()))) {
         var alt = radioByValue(el, wanted);
         if (alt) el = alt;
+        else if (radioChoice && canon(radioLabelOf(el)).replace(/\s+/g, " ").trim() !== canon(wanted).replace(/\s+/g, " ").trim()) return J({ ok: false, err: 'no option "' + wanted + '" in this group of radio buttons' });
       }
       if (checkLike(el) || /checkbox$/.test(lower(p.fieldType || ""))) {
         // ticking a box (terms, newsletter...) needs no stored data
-        var wantTick = !/^(false|0|no|off|untick|uncheck)$/i.test(wanted.trim()) || lower(el.type) === "radio";
+        var wantTick = !/^(false|0|no|off|untick|uncheck)$/i.test(wanted.trim()) || isRadioEl(el);
         return J(await setChecked(el, wantTick, p));
       }
       if (datePart(p) && !el.isContentEditable && isWheelColumn(el, p)) {
@@ -2341,9 +2426,26 @@
     if (!d || typeof d !== "object" || d.__ddgRec !== "exec" || IS_TOP) return;
     var src = ev.source;
     function send(o) { try { src.postMessage(Object.assign({ __ddgRec: "res", id: d.id }, o), "*"); } catch (_) {} }
-    if (d.host && d.host !== frameKey()) { send({ skipped: true }); return; }
+    var hasKids = false; try { hasKids = window.frames.length > 0; } catch (_) {}
+    // a frame inside this frame (nested frames): when the request is not for this frame, or the element is not here, pass it on down
+    async function down() {
+      var rr = await relay(d.kind, d.params || {}, d.host || "");
+      try { return JSON.parse(rr); } catch (_) { return null; }
+    }
+    if (d.host && d.host !== frameKey()) {
+      if (!hasKids) { send({ skipped: true }); return; }
+      down().then(function (r) { if (r && (r.ok || r.native)) send({ result: J(r) }); else send({ skipped: true }); });
+      return;
+    }
     local(d.kind, d.params || {}).then(
-      function (r) { send({ result: r }); },
+      async function (r) {
+        var o = null; try { o = JSON.parse(r); } catch (_) {}
+        if (hasKids && o && !o.ok && !o.native) {
+          var r2 = await down();
+          if (r2 && (r2.ok || r2.native)) { send({ result: J(r2) }); return; }
+        }
+        send({ result: r });
+      },
       function (e) { send({ result: J({ ok: false, err: "frame error: " + (e && e.message) }) }); }
     );
   }, false);

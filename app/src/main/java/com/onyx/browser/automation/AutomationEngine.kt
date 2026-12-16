@@ -593,15 +593,29 @@ object AutomationEngine {
         val v2 = fallback?.resolveForField(looksLike, step.name, step.tag, occurrence)
         if (!v2.isNullOrBlank()) return v2
         // No date of birth in My Data and no default chosen: one adult date for the whole run (day / month / year boxes agree)
-        if (VaultRepository.splitOrdinal(looksLike).first.startsWith("dob")) return runDob()
+        if (VaultRepository.splitOrdinal(looksLike).first.startsWith("dob")) return runDob(VaultRepository.splitOrdinal(looksLike).second)
         return ""
     }
 
-    private var generatedDob: String? = null
-    private fun runDob(): String = generatedDob ?: run {
-        val r = java.util.Random()
-        val d = "%02d/%02d/%04d".format(1 + r.nextInt(28), 1 + r.nextInt(12), 1978 + r.nextInt(24))
-        generatedDob = d; d
+    private val RANGE_DATE_WORDS = Regex("\\b(start|end|from|to|check[\\s-]?in|check[\\s-]?out|arrival|departure|begin|finish|until|since|issue|expiry|expiration)\\b", RegexOption.IGNORE_CASE)
+    private fun isRangeDateLabel(label: String): Boolean = label.isNotBlank() && RANGE_DATE_WORDS.containsMatchIn(label) &&
+        !Regex("birth|dob|born", RegexOption.IGNORE_CASE).containsMatchIn(label)
+
+    // Generated dates of one run, by date number (1 = first date on the page, 2 = second...). The day / month / year
+    // boxes of ONE date share its entry; a later date is always a different, later day (start date < end date).
+    private val generatedDobs = mutableMapOf<Int, java.time.LocalDate>()
+    private fun runDob(ordinal: Int = 1): String {
+        val n = if (ordinal > 1) ordinal else 1
+        val date = generatedDobs.getOrPut(n) {
+            val r = java.util.Random()
+            if (n == 1) java.time.LocalDate.of(1978 + r.nextInt(24), 1 + r.nextInt(12), 1 + r.nextInt(28))
+            else (generatedDobs[n - 1] ?: runDobDate(n - 1)).plusDays(30L + r.nextInt(300))
+        }
+        return "%02d/%02d/%04d".format(date.dayOfMonth, date.monthValue, date.year)
+    }
+    private fun runDobDate(n: Int): java.time.LocalDate {
+        runDob(n)
+        return generatedDobs.getValue(n)
     }
 
     // ------------------------------------------------------------------------------------------------------------
@@ -903,7 +917,7 @@ object AutomationEngine {
         while (completed < config.targetRepeatCount && scope.isActive) {
             recentFilled.clear()
             filledByBase.clear()
-            generatedDob = null
+            generatedDobs.clear()
             // fields of the same type on one page (two dates of birth...) each need their own value
             // The 2nd one gets its own data pool: "dob", "dob2", "dob3"...
             val needs = mutableMapOf<String, Int>()
@@ -1993,9 +2007,13 @@ object AutomationEngine {
                 plainType == "company" -> "Company Input"
                 plainType == "checkbox" -> FieldTypeMapper.fieldRowLabel("checkbox", obj.optString("displayLabel", "").replace(Regex("[\\s*:]+$"), "").trim())
                 plainType == "choice" -> "Choose " + choiceLabel(obj, chosenNow)
+                // a date range ("Start date", "End date", "Check-in") is named by the page's own words, not "Date Of Birth"
+                plainType == "dob" && isRangeDateLabel(obj.optString("displayLabel", "")) ->
+                    obj.optString("displayLabel", "").replace(Regex("[\\s*:]+$"), "").trim().take(40) + " Input"
                 else -> FieldTypeMapper.fieldRowLabel(plainType, obj.optString("displayLabel", "").replace(Regex("[\\s*:]+$"), "").trim())
             }
-            if (ordinal in 2..9 && stepKind == StepKind.Field && plainType != "choice" && plainType != "checkbox") {
+            if (ordinal in 2..9 && stepKind == StepKind.Field && plainType != "choice" && plainType != "checkbox" &&
+                !(plainType == "dob" && isRangeDateLabel(obj.optString("displayLabel", "")))) {
                 rawLabel = if (rawLabel.endsWith(" Input")) rawLabel.removeSuffix(" Input") + " $ordinal Input" else "$rawLabel $ordinal"
             }
             val displayLabel = sanitizeString(rawLabel, 100)
@@ -2072,7 +2090,16 @@ object AutomationEngine {
 
     fun removeRecordedStep(id: String) {
         if (hudMode != HudMode.Recording) return
+        val gone = hudRecordedSteps.firstOrNull { it.id == id }
         hudRecordedSteps = hudRecordedSteps.filterNot { it.id == id }.mapIndexed { i, s -> s.copy(sequenceIndex = i + 1) }
+        // the page remembers which fields already are steps (a second tap on one adds nothing): a deleted step must make its field recordable again
+        val fids = buildSet {
+            gone?.fid?.takeIf { it.isNotBlank() }?.let { add(it) }
+            if (gone != null) fidAlias.forEach { (k, v) -> if (v == gone.fid) add(k) }
+        }
+        fids.forEach { f ->
+            currentWebView?.get()?.evaluateJavascript("try { window.__automationRecorderForget(" + JSONObject.quote(f) + "); } catch(_) {}", null)
+        }
     }
 
     private fun currentHost(): String = try { android.net.Uri.parse(currentWebView?.get()?.url.orEmpty()).host.orEmpty() } catch (_: Exception) { "" }

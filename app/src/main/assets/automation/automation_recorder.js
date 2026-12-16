@@ -56,6 +56,13 @@
     try { while (w !== w.top && d < 10) { d++; w = w.parent; } } catch (_) {}
     return d;
   }
+  function relayForget(fid) {
+    try {
+      for (let i = 0; i < window.frames.length; i++) {
+        try { window.frames[i].postMessage({ __ddgRec: "forget", fid: fid }, "*"); } catch (_) {}
+      }
+    } catch (_) {}
+  }
   function relayCtl(cmd) {
     try {
       for (let i = 0; i < window.frames.length; i++) {
@@ -114,6 +121,7 @@
   const newFid = function () { return FID_BASE + "-" + (++fidCounter); };
   const DDHOSTS = new WeakMap();   // control host -> {fid, ...}: once a popup proved it is a dropdown, opening it again never adds a step
   const FIELDREC = new WeakMap();   // field element -> fid of the step it became
+  const FORGOTTEN = new Set();     // fids of steps the person deleted in the HUD: their field / dropdown can be recorded again
   const OTPFID = new WeakMap();    // code-box group -> fid (every box of one code is ONE step)
   let SESSION = null;              // the one open dropdown session
   let RECENT = null;               // the last control whose tap opened no list we could see
@@ -157,6 +165,10 @@
         if (SESSION === sess) SESSION = null;
         // a tap that opened nothing we could see: keep the control, a row of a list near it may still be tapped
         RECENT = opened ? null : { meta: meta, el: el, host: host, t: Date.now(), href: location.href };
+        // a picker that opened nothing YET may still navigate to its list page (a slow network: the page arrives after our 1.5 s are over):
+        // the app keeps the session for the next page (it forgets it itself after 45 s or back on the opener page)
+        const slowNav = !opened && /^no popup opened/.test(String(reason)) && /^(countryCode|country|state|city|currency)$/.test(String(meta.type || ""));
+        if (slowNav) return;
         if (IS_TOP && !opts.page) sendSession("end", meta); else if (opts.page) sendSession("end", meta);
       },
     });
@@ -171,6 +183,9 @@
       if (!raw) return;
       const p = JSON.parse(raw);
       if (!p || !p.fid) return;
+      // only a PICKER (a country / code / state / currency control) can have a list page of its own: the "Next" button that was tapped on the
+      // previous page, or any other plain control, never hands its page over as a list
+      if (!/^(countryCode|country|state|city|currency|choice)$/.test(String(p.type || ""))) { log("session not resumed: the control tapped on the previous page was not a picker (" + (p.type || "generic") + ")"); return; }
       log("session resumed on the list page: fid=" + p.fid + " type=" + p.type + " opener=" + String(p.url).slice(0, 80));
       const meta = { fid: p.fid, type: p.type || "", css: p.css || "", xpath: "", frameHost: "", frameDepth: 0, displayLabel: "", ariaLabel: "", placeholder: "", el: document.body };
       const host = document.createElement("span");   // the opener lives on the previous document: a stand-in that is never visible
@@ -359,6 +374,9 @@
     if (!el) return "";
     let label = "";
     const type = (el.type || "").toLowerCase();
+    // a tick box is named by its own words ("Manual Tester", "UFT"), not by the group it sits in
+    if ((el.tagName === "INPUT" && type === "checkbox") ||
+        (/^(checkbox|switch)$/i.test((el.getAttribute && el.getAttribute("role")) || "") && !(el.innerText || el.textContent || "").trim())) { const own = ownLabelText(el); if (own) return own; }
     if (el.tagName === "SELECT") {
       // v24: never use the option list as a label (it is every option's text).
       let l = el.labels && el.labels.length ? (el.labels[0].innerText || el.labels[0].textContent) : "";
@@ -381,6 +399,95 @@
       }
     }
     return (label || "").replace(/\s+/g, " ").trim().slice(0, 100);
+  }
+
+
+  // ---- radio groups: ONE decision, a CHOICE that remembers the option; a tick box is named by ITS OWN words ----
+  const RADIOGRP = new WeakMap();   // group container -> {fid, meta}: the second tap in a group updates the choice, it never adds a step
+  function cleanText(t) { return String(t || "").replace(/[\uD83C][\uDDE6-\uDDFF]/g, "").replace(/\s+/g, " ").trim(); }
+  // the words that belong to a tick box / radio: its <label>, aria-label, the text that follows it, or the text of a wrapper that holds only it
+  function ownLabelText(el) {
+    try {
+      if (!el || el.nodeType !== 1) return "";
+      const lab = (el.labels && el.labels[0]) || (el.closest && el.closest("label"));
+      if (lab) { const t = cleanText(lab.innerText || lab.textContent); if (t) return t.slice(0, 80); }
+      const al = cleanText(el.getAttribute && el.getAttribute("aria-label")); if (al) return al.slice(0, 80);
+      const lb = el.getAttribute && el.getAttribute("aria-labelledby");
+      if (lb) { const t = cleanText(lb.split(/\s+/).map(function (id) { const n = document.getElementById(id); return n ? n.textContent : ""; }).join(" ")); if (t) return t.slice(0, 80); }
+      // text that comes right after the box (up to the next control / line break): <input type=checkbox> Manual Tester
+      let out = "", n = el.nextSibling;
+      for (let i = 0; n && i < 6; i++, n = n.nextSibling) {
+        if (n.nodeType === 3) out += n.textContent;
+        else if (n.nodeType === 1) {
+          if (/^(INPUT|BR|SELECT|TEXTAREA|BUTTON|P|DIV|TABLE|UL|OL|LI|FIELDSET)$/.test(n.tagName)) break;
+          out += " " + (n.textContent || "");
+        }
+        if (cleanText(out).length > 80) break;
+      }
+      out = cleanText(out);
+      if (out) return out.slice(0, 80);
+      // a wrapper that holds only this one box: custom tick boxes (a div / span drawing the box)
+      let w = el.parentElement;
+      for (let d = 0; w && d < 3 && w !== document.body; d++, w = w.parentElement) {
+        if (w.querySelectorAll("input:not([type=hidden]),select,textarea,[role=checkbox],[role=radio],[role=switch]").length !== 1) break;
+        const t = cleanText(w.innerText || w.textContent);
+        if (t && t.length <= 120) return t.slice(0, 80);
+      }
+    } catch (_) {}
+    return "";
+  }
+  // every radio of the group the tapped one belongs to (same name, else the nearest container that holds several radios)
+  function radioGroupOf(el) {
+    try {
+      const isR = function (n) { return n && n.nodeType === 1 && ((n.tagName === "INPUT" && (n.type || "").toLowerCase() === "radio") || (n.getAttribute && n.getAttribute("role") === "radio")); };
+      if (!isR(el)) return null;
+      const root = (el.getRootNode && el.getRootNode()) || document;
+      let members = [];
+      const nm = el.tagName === "INPUT" ? el.getAttribute("name") : "";
+      if (nm) members = Array.prototype.filter.call((el.form || root).querySelectorAll("input[type=radio]"), function (r) { return r.getAttribute("name") === nm; });
+      if (members.length < 2) {
+        const rg = el.closest && el.closest("[role=radiogroup],fieldset");
+        if (rg) members = Array.prototype.filter.call(rg.querySelectorAll("input[type=radio],[role=radio]"), isR);
+      }
+      if (members.length < 2) {
+        for (let q = el.parentElement, d = 0; q && d < 5 && q !== document.body; d++, q = q.parentElement) {
+          const m = Array.prototype.filter.call(q.querySelectorAll("input[type=radio],[role=radio]"), isR);
+          if (m.length >= 2) { members = m; break; }
+        }
+      }
+      if (members.length < 2 || members.indexOf(el) < 0) return null;
+      let container = el.parentElement;
+      while (container && container !== document.body && !members.every(function (m) { return container.contains(m); })) container = container.parentElement;
+      return { members: members, container: container || el.parentElement };
+    } catch (_) { return null; }
+  }
+  function radioGroupLabel(grp, el) {
+    try {
+      const c = grp.container;
+      const lg = c && c.closest && c.closest("fieldset");
+      if (lg) { const l = lg.querySelector("legend"); if (l) { const t = cleanText(l.textContent); if (t) return t.replace(/[\s*:]+$/, "").slice(0, 40); } }
+      const rg = c && c.closest && c.closest("[role=radiogroup]");
+      if (rg) {
+        const al = cleanText(rg.getAttribute("aria-label")); if (al) return al.slice(0, 40);
+        const lb = rg.getAttribute("aria-labelledby");
+        if (lb) { const t = cleanText(lb.split(/\s+/).map(function (id) { const n = document.getElementById(id); return n ? n.textContent : ""; }).join(" ")); if (t) return t.replace(/[\s*:]+$/, "").slice(0, 40); }
+      }
+      // the words around the options that are not an option: "Gender:", "Years of Experience:"
+      let txt = cleanText(c ? (c.innerText || c.textContent) : "");
+      grp.members.map(function (m) { return ownLabelText(m) || cleanText(m.value); }).filter(Boolean).sort(function (a, b) { return b.length - a.length; }).forEach(function (o) {
+        txt = txt.replace(new RegExp("(^|\\s)" + o.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=\\s|$)", "g"), " ");
+      });
+      txt = cleanText(txt).replace(/[\s*:]+$/, "");
+      if (txt && txt.length <= 40) return txt;
+      // a caption in the element just before the group (a table cell, a <label> that is not tied to any option)
+      for (let q = c, d = 0; q && d < 3 && q !== document.body; d++, q = q.parentElement) {
+        let pv = q.previousElementSibling;
+        if (pv && !pv.querySelector("input,select,textarea")) { const t = cleanText(pv.innerText || pv.textContent).replace(/[\s*:]+$/, ""); if (t && t.length <= 40) return t; }
+      }
+      const nm = el.getAttribute && (el.getAttribute("name") || "");
+      if (nm) { const w = nm.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\-\[\].0-9]+/g, " ").trim(); if (w) return w.charAt(0).toUpperCase() + w.slice(1); }
+    } catch (_) {}
+    return "Option";
   }
 
   // A label that is only the element's own id / name ("subjectsInput", "react-select-3-input") reads badly: use the caption
@@ -703,6 +810,8 @@
     if (/\b(first|given)\s*name\b|\bfname\b/.test(c)) return "firstName";
     if (/\b(last|family|sur)\s*name\b|\blname\b/.test(c)) return "lastName";
     if (/\b(full\s*name|your\s*name|name)\b/.test(own)) return "fullName";
+    // a box for a street address is an Address box, even when it is a big text area (it used to fall to "message")
+    if (/\b(street|address|addr)\b|地址|주소/.test(own) && !/\b(e-?mail|ip|web|url)\b/.test(own)) return "address";
     if (/\b(city)\b/.test(c)) return "city";
     if (/\b(state|province|region)\b/.test(c)) return "state";
     if (/\b(zip|postal)\b/.test(c)) return "zip";
@@ -1510,11 +1619,29 @@
         } catch (_) {}
         if (dateTrig) inferredType = "dob";
       }
+      // a radio of a GROUP (Gender, Years of Experience): the group is ONE choice step that remembers the option; tapping another option
+      // replaces it (an update, never a new step). A lone radio / radio card stays an ordinary tap.
+      let radioGrp = null, radioOption = "";
+      if (!wheel && (type === "radio" || role === "radio")) {
+        radioGrp = radioGroupOf(actual);
+        if (radioGrp) {
+          radioOption = ownLabelText(actual) || cleanText(actual.value || "");
+          const prevG = RADIOGRP.get(radioGrp.container);
+          if (prevG && !FORGOTTEN.has(prevG.fid) && radioOption) {
+            prevG.meta.chosen = radioOption;
+            sendUpdate(prevG.meta, "choice", { makeChoice: true, chosen: radioOption });
+            S.ignored++; log("radio group: option \"" + radioOption + "\" replaces the pick of step fid " + prevG.fid);
+            return;
+          }
+          inferredType = "choice";
+        }
+      }
       // a native <select> of no known type ("monthly volume") with a short list is a choice; a long one is an ordinary field
-      let isChoice = !wheel && tag === "select" && inferredType === "text" && DD.nativeInfo(actual).short;
+      let isChoice = (!wheel && tag === "select" && inferredType === "text" && DD.nativeInfo(actual).short) || (!!radioGrp && !!radioOption);
       // the dropdown this tap belongs to was already recorded (a popup proved it): opening it again, by any part of it, never adds a step
       if (!wheel) {
-        const hostNow = DD.controlOf(actual), known = hostNow && DDHOSTS.get(hostNow);
+        const hostNow = DD.controlOf(actual), known0 = hostNow && DDHOSTS.get(hostNow), known = known0 && !FORGOTTEN.has(known0.fid) ? known0 : null;
+        if (known0 && !known) DDHOSTS.delete(hostNow);
         if (known) {
           if (SESSION) SESSION.end("reopened");
           startSession(actual, known);
@@ -1584,7 +1711,7 @@
         } catch (_) { return ""; }
       };
       // a box / tick that already is a step of this recording: tapping it again (to dismiss a suggestion, to move the caret) adds nothing
-      if (!wheel && kind === "Field" && (tag === "input" || tag === "textarea" || tag === "select") && FIELDREC.has(actual)) {
+      if (!wheel && kind === "Field" && (tag === "input" || tag === "textarea" || tag === "select") && FIELDREC.has(actual) && !FORGOTTEN.has(FIELDREC.get(actual))) {
         S.ignored++; log("IGNORED (" + src + "): this field is already a step (fid " + FIELDREC.get(actual) + ")"); return;
       }
       const otpG = wheel ? null : otpBoxes(actual);
@@ -1614,15 +1741,15 @@
         frameHost: IS_TOP ? "" : frameKey(),
         frameDepth: IS_TOP ? 0 : frameDepth(),
         frameUrl: IS_TOP ? "" : String(location.href).slice(0, 200),
-        displayLabel: niceLabel(actual, label) || "Element",
+        displayLabel: radioGrp ? radioGroupLabel(radioGrp, actual) : (niceLabel(actual, label) || "Element"),
         wheel: !!wheel,
-        chosen: isChoice ? chosenNow(actual) : "",
+        chosen: radioGrp && radioOption ? radioOption : (isChoice ? chosenNow(actual) : ""),
         buttonLabel: kind === "ClickNext" ? (shortCaption(label, path[0]) || "Button") : "",
         verified: true,
       };
       // v30: tap + the focus it causes (or a second event for the same tap) are one step
-      if (!wheel && S.lastCap && S.lastCap.el === actual && Date.now() - S.lastCap.t < 1500) { S.ignored++; log("IGNORED (" + src + "): same control just recorded"); return; }
-      S.lastCap = { el: actual, t: Date.now() };
+      if (!wheel && S.lastCap && S.lastCap.el === actual && Date.now() - S.lastCap.t < 1500 && !FORGOTTEN.has(S.lastCap.fid)) { S.ignored++; log("IGNORED (" + src + "): same control just recorded"); return; }
+      S.lastCap = { el: actual, t: Date.now(), fid: fidNow };
       S.captured++;
       log("CAPTURED (" + src + "):", tag, payload.displayLabel);
       payload.seq = ++S.seq;
@@ -1630,6 +1757,7 @@
       if (S.pending.size > 30) S.pending.delete(S.pending.keys().next().value);
       sendToBridge(payload, actual);
       if (!wheel && kind === "Field") FIELDREC.set(actual, payload.fid);
+      if (radioGrp && radioOption) RADIOGRP.set(radioGrp.container, { fid: payload.fid, meta: { fid: payload.fid, css: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth, displayLabel: payload.displayLabel, ariaLabel: payload.ariaLabel, placeholder: payload.placeholder, el: actual } });
       if (isTextField(actual)) lastTextCap = { el: actual, t: Date.now(), fid: payload.fid, css: payload.cssSelector, xpath: payload.xpath, frameHost: payload.frameHost, frameDepth: payload.frameDepth };
 
       // a tap on a control that may be a dropdown starts the session that decides, by what appears next, whether it is one
@@ -1704,6 +1832,8 @@
           const label = p ? p.label : "";
           if (d.ok) { if (!/^pending/.test(String(d.msg || ""))) toast("\u2713 Recorded " + (d.msg || "") + (label ? ": " + label : ""), "#10B981", p && p.el); }
           else if (!/^same dropdown/.test(String(d.msg || ""))) toast("\u2717 Not recorded: " + d.msg, "#DC2626", p && p.el);
+        } else if (d.__ddgRec === "forget") {
+          if (d.fid) { FORGOTTEN.add(String(d.fid)); if (lastTarget) lastTarget = null; relayForget(d.fid); }
         } else if (d.__ddgRec === "ctl") {
           if (d.cmd === "pause") { S.isPaused = true; restoreKeyboard(); }
           else if (d.cmd === "resume") S.isPaused = false;
@@ -1885,6 +2015,7 @@
     g.__automationRecorderPause = function () { S.isPaused = true; restoreKeyboard(); relayCtl("pause"); log("Recorder paused"); };
     g.__automationRecorderResume = function () { S.isPaused = false; relayCtl("resume"); log("Recorder resumed"); };
     g.__automationRecorderStop = stop;
+    g.__automationRecorderForget = function (fid) { try { FORGOTTEN.add(String(fid)); lastTarget = null; relayForget(fid); log("step deleted: its field can be recorded again (fid " + fid + ")"); } catch (_) {} };
     g.__automationRecorderDrain = function () {
       if (!S.outbox.length) return "";
       return JSON.stringify(S.outbox.splice(0, S.outbox.length));

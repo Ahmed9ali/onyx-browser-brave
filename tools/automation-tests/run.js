@@ -173,6 +173,50 @@ test("zomato: list inside an iframe, flag then +355 text are ONE Country Code st
   await p.tap("#ph", f);
   await fin(p, sim, ["countryCode", "phone"]);
 });
+test("nested iframes (letcode: names in a frame, e-mail in a frame inside it): every field is recorded", async ({ open, sim }) => {
+  const p = await open("nestedframes.html");
+  await p.wait(800);
+  const outer = p.page.frames().find(x => x.url().includes("nestedinner.html"));
+  const leaf = p.page.frames().find(x => x.url().includes("nestedleaf.html"));
+  need(outer && leaf, "frames not found: " + p.page.frames().map(x => x.url()).join());
+  await p.tap("#fn", outer); await p.page.keyboard.type("Ann"); await p.tap("#ln", outer); await p.page.keyboard.type("Lee");
+  await p.tap("#em", leaf); await p.page.keyboard.type("a@b.co"); await p.wait(600);
+  await fin(p, sim, ["firstName", "lastName", "email"]);
+});
+test("replay: a field two frames deep (the frame in the middle has the same host) is filled; so is one in the first frame", async ({ open }) => {
+  const p = await open("nestedframes.html", { exec: true });
+  await p.wait(800);
+  const run = (css, w, ft) => p.page.evaluate(([c, v, f]) => window.__ddgExec.run("fill", { id: "", css: c, fieldType: f, wanted: v, tag: "input", name: "" }, "localhost"), [css, w, ft]).then(JSON.parse);
+  const a = await run("#fn", "Ann", "firstname"), b = await run("#em", "a@b.co", "email");
+  need(a.ok && b.ok, JSON.stringify([a, b]));
+  const outer = p.page.frames().find(x => x.url().includes("nestedinner.html")), leaf = p.page.frames().find(x => x.url().includes("nestedleaf.html"));
+  const v = [await outer.evaluate(() => document.getElementById("fn").value), await leaf.evaluate(() => document.getElementById("em").value)].join();
+  need(v === "Ann,a@b.co", "values: " + v);
+  await p.close();
+});
+test("replay: an input and a native select far below the fold are scrolled into view before they are used (not only buttons)", async ({ open }) => {
+  const p = await open("farbelow.html", { exec: true });
+  const y0 = await p.page.evaluate(() => window.scrollY);
+  const a = await p.exec("fill", { id: "em", css: "#em", fieldType: "email", wanted: "a@b.co", tag: "input", name: "" });
+  const y1 = await p.page.evaluate(() => window.scrollY);
+  need(a.ok && y1 > y0 + 500, "input: " + JSON.stringify(a) + " scrollY " + y0 + " -> " + y1);
+  await p.page.evaluate(() => window.scrollTo(0, 0));
+  const b = await p.exec("fill", { id: "pl", css: "#pl", fieldType: "choice", wanted: "C", tag: "select", name: "" });
+  const y2 = await p.page.evaluate(() => window.scrollY);
+  need(b.ok && y2 > 500, "select: " + JSON.stringify(b) + " scrollY " + y2);
+  await p.close();
+});
+test("a text area labelled Address is an Address field (not Message); Message stays Message; Email address stays Email", async ({ open, sim }) => {
+  const p = await open("addrform.html");
+  await p.tap("#a"); await p.page.keyboard.type("1 Main St"); await p.tap("#m"); await p.page.keyboard.type("hi"); await p.tap("#e"); await p.page.keyboard.type("a@b.co"); await p.wait(500);
+  await fin(p, sim, ["address", "message", "email"]);
+});
+test("a custom tick box (a span with role=checkbox) beside the words 'I agree to the Terms' is a Terms checkbox", async ({ open, sim }) => {
+  const p = await open("agree.html");
+  await p.tap("#c1"); await p.wait(500);
+  await fin(p, sim, ["termscheckbox"]);
+  need(sim.steps[0].label && /agree|terms/i.test(sim.steps[0].label), "label: " + sim.steps[0].label);
+});
 test("custom list of 10 values = choice; 11 values = stays a field; 5 values WITH a search box = stays a field", async ({ open, sim }) => {
   let p = await open("list10.html"); await p.tap("#t"); await p.tap("text=Option4"); await p.wait(800); const a = sim.summary(); await p.close(); sim.reset();
   p = await open("list11.html"); await p.tap("#t"); await p.tap("text=Option4"); await p.wait(800); const b = sim.summary(); await p.close(); sim.reset();
@@ -285,6 +329,80 @@ test("a Next button that opens a page of links is a click; the links tapped on t
   const p = await open("navnext.html");
   await p.tap("#next"); await p.wait(800); await p.tap("#ph"); await p.wait(400);
   await fin(p, sim, ["click", "click"]);
+});
+
+// ---- v26: the regressions and gaps of the 13 new recordings
+test("techlistic form: radio groups are ONE choice each (a new option replaces), tick boxes are named by their own words, nothing after a text field is swallowed", async ({ open, sim }) => {
+  const p = await open("techlistic.html");
+  await p.tap("#fn"); await p.tap("#ln");
+  await p.tap("#f"); await p.tap("#m"); await p.tap("#e2"); await p.tap("#e5");
+  await p.tap("#p1"); await p.tap("#p2"); await p.tap("#t1"); await p.tap("#t3");
+  await p.page.evaluate(() => { document.getElementById("cont").scrollIntoView(); }); await p.tap("#cont"); await p.page.selectOption("#cont", "Europe"); await p.wait(400);
+  await p.tap("#btn");
+  await p.wait(500);
+  const labels = sim.steps.map(s => s.label);
+  await fin(p, sim, ["firstName", "lastName", "choice=Male", "choice=5", /checkbox/, /checkbox/, /checkbox/, /checkbox/, "choice=Europe", "click"]);
+  const want = [null, null, "Gender", "Years of Experience", "Manual Tester", "Automation Tester", "UFT", "Selenium Webdriver"];
+  want.forEach((w, i) => { if (w && labels[i] !== w) throw new Error("step " + (i + 1) + " is labelled \"" + labels[i] + "\", expected \"" + w + "\""); });
+});
+test("a step the person deleted: its field is recordable again", async ({ open, sim }) => {
+  const p = await open("techlistic.html");
+  await p.tap("#fn"); await p.wait(400);
+  const fid = sim.steps[0].fid; sim.steps = [];
+  await p.page.evaluate((f) => window.__automationRecorderForget(f), fid);
+  await p.wait(1700); await p.tap("#fn"); await p.wait(500);
+  await fin(p, sim, ["firstName"]);
+});
+test("a 'Next' that shows a screen of pills, then a phone box + code box: Next, the pill and both boxes are ordinary steps, nothing is a 'choice' of Next", async ({ open, sim }) => {
+  const p = await open("nextform.html");
+  await p.tap("#next"); await p.wait(900); await p.tap("#ph"); await p.wait(900); await p.tap("#phone"); await p.tap("#sms"); await p.wait(500);
+  await fin(p, sim, ["click", "click", "phone", /./]);
+});
+test("the list page arrives AFTER the 1.5 s the recorder waits (slow network): still the control's session, the pick adds nothing", async ({ open, sim }) => {
+  const p = await open("newdocslow.html");
+  await p.tap("#cc"); await p.page.waitForURL("**/list.html"); await p.wait(900);
+  await p.tap("text=Chile"); await p.page.waitForURL("**/newdocslow.html"); await p.wait(900);
+  await fin(p, sim, ["countryCode"]);
+});
+test("replay: a radio group recorded as a choice ticks the recorded OPTION (also '1', and a group without name)", async ({ open }) => {
+  const p = await open("techlistic.html", { exec: true });
+  const a = await p.exec("fill", { id: "m", css: "#m", fieldType: "choice", wanted: "Female", tag: "input", name: "sex" });
+  const b = await p.exec("fill", { id: "e1", css: "#e1", fieldType: "choice", wanted: "5", tag: "input", name: "exp" });
+  const c = await p.exec("fill", { id: "e1", css: "#e1", fieldType: "choice", wanted: "9", tag: "input", name: "exp" });
+  need(a.ok && b.ok, JSON.stringify([a, b]));
+  need(!c.ok, "an option that does not exist must fail, not tick another: " + JSON.stringify(c));
+  const st = await p.page.evaluate(() => [document.getElementById("f").checked, document.getElementById("e5").checked, document.getElementById("e1").checked].join());
+  need(st === "true,true,false", "checked f,e5,e1 = " + st);
+  await p.close();
+});
+test("replay: a country list written in Chinese (search box knows only local names): the English data value picks the Chinese-named country", async ({ open }) => {
+  const p = await open("chinesecountry.html", { exec: true });
+  const r = await p.exec("fill", { id: "t", css: "#t", fieldType: "country", wanted: "Australia", tag: "div" });
+  need(r.ok, JSON.stringify(r));
+  await p.wait(400);
+  const v = await p.page.evaluate(() => document.getElementById("t").textContent);
+  need(v === new Intl.DisplayNames(["zh-CN"], { type: "region" }).of("AU"), "control shows: " + v);
+  await p.close();
+});
+test("the page re-renders the list container while it is open: the pick is still a value of the list (no extra Country step)", async ({ open, sim }) => {
+  const p = await open("rerender.html");
+  await p.tap("#cc"); await p.wait(1300); await p.tap("text=Algeria +213"); await p.wait(700);
+  await fin(p, sim, ["countryCode"]);
+});
+test("a LONG list that takes several values (search box, 25 rows, chips): ONE multi-choice with every pick; a long single-pick list still adds nothing", async ({ open, sim }) => {
+  const p = await open("longmulti.html?mark=1");
+  await p.tap("#bx"); await p.wait(500); await p.tap("text=Alabama"); await p.wait(300); await p.tap("text=Alaska"); await p.wait(300); await p.tap("text=Arizona"); await p.wait(700);
+  await fin(p, sim, ["choice=Alabama\u2016Alaska\u2016Arizona"]);
+});
+test("the same long multi-pick list with NO aria markup: the second pick shows both values in the control, so it becomes a multi-choice", async ({ open, sim }) => {
+  const p = await open("longmulti.html");
+  await p.tap("#bx"); await p.wait(500); await p.tap("text=Alabama"); await p.wait(400); await p.tap("text=Alaska"); await p.wait(800); await p.tap("text=Arizona"); await p.wait(700);
+  await fin(p, sim, ["choice=Alabama\u2016Alaska\u2016Arizona"]);
+});
+test("native select of 6 values, 2 of them DISABLED (Guam): it is a CHOICE that remembers the pick; a disabled option is still part of the list", async ({ open, sim }) => {
+  const p = await open("disabledopts.html");
+  await p.tap("#ctry"); await p.page.selectOption("#ctry", "Northern Mariana Islands"); await p.wait(600);
+  await fin(p, sim, ["choice=Northern Mariana Islands"]);
 });
 
 run(T, process.argv[2]);
