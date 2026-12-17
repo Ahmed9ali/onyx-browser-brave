@@ -290,6 +290,13 @@ test("replay into a CLOSED shadow root (host chain ' >>> ')", async ({ open }) =
   need(v === "q@w.er", "value: " + v);
   await p.close();
 });
+test("nerdwallet with rows that are <a href> links (a client-side router): the row tap adds NOTHING", async ({ open, sim }) => {
+  const p = await open("nwpage.html?route=1&links=1");
+  await p.tap("#op"); await p.wait(900);
+  await p.tap("li:nth-child(5) a"); await p.wait(900);
+  await p.tap("#ph"); await p.page.keyboard.type("5551234"); await p.wait(500);
+  await fin(p, sim, ["countryCode", "phone"]);
+});
 test("custom list: 10 and 14-ish plain answers = choice, 60 plain values = field, 5 values WITH a search box = choice (v27)", async ({ open, sim }) => {
   let p = await open("list10.html"); await p.tap("#t"); await p.tap("text=Option4"); await p.wait(800); const a = sim.summary(); await p.close(); sim.reset();
   p = await open("list11.html"); await p.tap("#t"); await p.tap("text=Option4"); await p.wait(800); const b = sim.summary(); await p.close(); sim.reset();

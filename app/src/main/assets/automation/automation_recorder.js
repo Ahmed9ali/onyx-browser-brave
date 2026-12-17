@@ -39,7 +39,9 @@
   const VERSION = "v33";
   const DEBUG = true;
 
+  let LAST_REJECT = "";
   function log() {
+    try { const m0 = arguments[0]; if (typeof m0 === "string" && m0.indexOf("POPUP rejected") === 0) LAST_REJECT = m0.slice(0, 120); } catch (_) {}
     if (!DEBUG) return;
     try { console.log("WebConsole: " + Array.prototype.slice.call(arguments).join(" ")); } catch (_) {}
   }
@@ -1514,6 +1516,7 @@
 
       // an open dropdown session owns every tap inside its popup (row, search box, index letter, close) and the control itself.
       // A tap outside ends the session and is an ordinary tap: nothing outside an open list is ever swallowed.
+      const hadSession = !!SESSION || !!(RECENT && Date.now() - RECENT.t < 90000);
       if (SESSION) {
         const who = SESSION.owner(path);
         if (who === "popup") {
@@ -1536,7 +1539,8 @@
       }
 
       // a value of a long list of countries / codes / currencies whose session is gone: not a step
-      if (!SESSION && path[0] && DD.dataListRow && DD.dataListRow(path[0])) { ignore("IGNORED (" + src + "): a value of a long list of countries / codes / currencies", path[0]); return; }
+      // (with a picker session just before, rows that are links to "#" or to a route are values too)
+      if (!SESSION && path[0] && DD.dataListRow && DD.dataListRow(path[0], hadSession)) { ignore("IGNORED (" + src + "): a value of a long list of countries / codes / currencies", path[0]); return; }
 
       let wheel = null;
       try { wheel = wheelDetect(path, e); } catch (_) {}
