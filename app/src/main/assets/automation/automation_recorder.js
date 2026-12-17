@@ -1464,6 +1464,31 @@
   }
 
   // v21: every drop is now visible on screen (grey toast with the reason)
+  // The picker (country / dial code / currency) whose control was tapped last: the next taps on country-looking rows are its values
+  let LASTPICK = null;
+  function pickerRowText(el) {
+    // the row text of a tapped piece (flag, name, "+91", chevron): the biggest ancestor that is still short, without the dial code
+    let best = "";
+    for (let q = el, d = 0; q && d < 5 && q !== document.body && q !== document.documentElement; d++, q = q.parentElement) {
+      const t = (q.innerText || q.textContent || "").replace(/\s+/g, " ").trim();
+      if (!t) continue;
+      if (t.length > 70) break;
+      best = t;
+    }
+    return best;
+  }
+  function looksLikePickerRow(el, type) {
+    try {
+      const t = pickerRowText(el); if (!t) return false;
+      const hasDial = /\+\s?\d{1,4}(?!\d)/.test(t);
+      let low = t.replace(/\([^)]*\)/g, " ").replace(/\+\s*\d+/g, " ").replace(/\b[A-Z]{2,3}\b(?=\s*,|\s*$)/g, " ").replace(/[^\p{L}\s.'-]/gu, " ").replace(/\s+/g, " ").trim().toLowerCase();
+      if (DD.COUNTRY_NAMES && DD.COUNTRY_NAMES.has(low)) return true;
+      if (type === "currency" && /^[A-Z]{3}(\s|$|\W)/.test(t)) return true;
+      if (type === "countryCode" && hasDial && low.length >= 3 && !/\d/.test(low) && low.length <= 40) return true;
+    } catch (_) {}
+    return false;
+  }
+
   function ignore(msg, target) {
     S.ignored++;
     log(msg);
@@ -1542,6 +1567,13 @@
       // (with a picker session just before, rows that are links to "#" or to a route are values too)
       if (!SESSION && path[0] && DD.dataListRow && DD.dataListRow(path[0], hadSession)) { ignore("IGNORED (" + src + "): a value of a long list of countries / codes / currencies", path[0]); return; }
 
+      // the tap after a country / dial code / currency control was tapped, on something that reads like one of its values: the value
+      // of that control (the list itself may be a page, a frame or a late popup we could not see), never a step of its own
+      if (!SESSION && LASTPICK && Date.now() - LASTPICK.t < 120000 && path[0] && !(LASTPICK.el && LASTPICK.el.isConnected && LASTPICK.el.contains(path[0])) &&
+          !/^(input|textarea|select)$/i.test(path[0].tagName || "") && !path[0].closest("input,textarea,select") && looksLikePickerRow(path[0], LASTPICK.type)) {
+        const lp = LASTPICK; LASTPICK = { el: lp.el, type: lp.type, t: Date.now() };
+        ignore("IGNORED (" + src + "): a value of the " + lp.type + " list that was just opened (" + (LAST_REJECT || "list not recognised") + ")", path[0]); return;
+      }
       let wheel = null;
       try { wheel = wheelDetect(path, e); } catch (_) {}
       let actual = wheel ? wheel.col : resolveTarget(path);
@@ -1674,6 +1706,7 @@
         const hostNow = DD.controlOf(actual), known0 = hostNow && DDHOSTS.get(hostNow), known = known0 && !FORGOTTEN.has(known0.fid) ? known0 : null;
         if (known0 && !known) DDHOSTS.delete(hostNow);
         if (known) {
+          if (["country", "countryCode", "currency"].indexOf(known.type) !== -1) LASTPICK = { el: actual, type: known.type, t: Date.now() };
           if (SESSION) SESSION.end("reopened");
           startSession(actual, known);
           S.ignored++; log("IGNORED (" + src + "): same dropdown opened again (fid " + known.fid + ")"); return;
@@ -1682,6 +1715,7 @@
       if (isChoice) inferredType = "choice";
       // nothing we know ("Subjects", "Card number"): leave it unassigned so the person can name it (custom field) right in the HUD
       if (!wheel && inferredType === "text" && (tag === "input" || tag === "textarea")) inferredType = "unknown";
+      if (["country", "countryCode", "currency"].indexOf(inferredType) !== -1 && !wheel) LASTPICK = { el: actual, type: inferredType, t: Date.now() };
       if (["dob", "dobYear", "dobMonth", "dobDay", "country", "countryCode", "currency"].indexOf(inferredType) !== -1) {
         lastFieldContext = inferredType.indexOf("dob") === 0 ? "date of birth dob" : inferredType;
         lastFieldContextAt = Date.now();

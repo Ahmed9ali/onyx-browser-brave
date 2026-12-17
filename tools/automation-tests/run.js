@@ -256,6 +256,13 @@ test("nerdwallet: a full-page list of 'Country (+code)' rows that replaces the f
   await p.tap("#ph"); await p.page.keyboard.type("5551234"); await p.wait(500);
   await fin(p, sim, ["countryCode", "phone"]);
 });
+test("a country list whose rows share no common parent (nothing structural to recognise): the tap on a row right after the country-code control is still its value, not a step", async ({ open, sim }) => {
+  const p = await open("nwpage.html?odd=1");
+  await p.tap("#op"); await p.wait(700);
+  await p.tap("section:nth-child(9) button"); await p.wait(700);
+  await p.tap("#ph"); await p.page.keyboard.type("5551234"); await p.wait(500);
+  await fin(p, sim, ["countryCode", "phone"]);
+});
 test("nerdwallet with a client-side route change (URL changes, same document): still one countryCode step", async ({ open, sim }) => {
   const p = await open("nwpage.html?route=1");
   await p.tap("#op"); await p.wait(900);

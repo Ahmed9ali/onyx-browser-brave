@@ -192,7 +192,93 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
             (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode)
     }
 
+    // ── Swipe on the address bar → previous / next tab (like Brave): the bar and the page follow the finger, then the next tab slides in ──
+    private var abState = 0            // 0 idle, 1 finger down on the bar, 2 swiping
+    private var abDownX = 0f
+    private var abDownY = 0f
+    private var abAnimating = false
+
+    private fun tabsOfActiveMode(): List<com.onyx.browser.data.model.TabItem> {
+        val cur = tabManager.activeTab.value ?: return emptyList()
+        return if (cur.isIncognito) tabManager.incognitoTabs.value else tabManager.normalTabs.value
+    }
+
+    private fun abSwipeViews(): List<View> = listOf(binding.topBar, binding.swipeRefreshLayout)
+
+    private fun handleAddressBarSwipe(ev: MotionEvent): Boolean {
+        if (!::tabManager.isInitialized || !::searchController.isInitialized) return false
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                abState = 0
+                if (abAnimating || searchController.isSearchMode || ev.pointerCount != 1) return false
+                val loc = IntArray(2)
+                binding.topBar.getLocationOnScreen(loc)
+                val inBar = ev.rawX >= loc[0] && ev.rawX <= loc[0] + binding.topBar.width &&
+                    ev.rawY >= loc[1] && ev.rawY <= loc[1] + binding.topBar.height
+                if (inBar && tabsOfActiveMode().size > 1) { abState = 1; abDownX = ev.rawX; abDownY = ev.rawY }
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (abState == 0) return false
+                val dx = ev.rawX - abDownX
+                val dy = ev.rawY - abDownY
+                if (abState == 1) {
+                    if (kotlin.math.abs(dy) > ptrTouchSlop && kotlin.math.abs(dy) > kotlin.math.abs(dx)) { abState = 0; return false }
+                    if (kotlin.math.abs(dx) > ptrTouchSlop * 2 && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f) {
+                        abState = 2
+                        // the field / buttons under the finger must not also get this touch
+                        val c = MotionEvent.obtain(ev); c.action = MotionEvent.ACTION_CANCEL
+                        super.dispatchTouchEvent(c); c.recycle()
+                        binding.swipeRefreshLayout.isEnabled = false
+                    } else return false
+                }
+                val list = tabsOfActiveMode()
+                val idx = list.indexOfFirst { it.id == tabManager.activeTab.value?.id }
+                // no tab on that side: the bar only gives a little (rubber band)
+                val has = (dx < 0 && idx in 0 until list.size - 1) || (dx > 0 && idx > 0)
+                val shown = if (has) dx else dx / 5f
+                abSwipeViews().forEach { it.translationX = shown; it.alpha = (1f - kotlin.math.abs(shown) / (binding.root.width * 1.4f)).coerceIn(0.4f, 1f) }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val was = abState
+                abState = 0
+                if (was != 2) return false
+                val dx = ev.rawX - abDownX
+                val w = binding.root.width.toFloat()
+                val list = tabsOfActiveMode()
+                val idx = list.indexOfFirst { it.id == tabManager.activeTab.value?.id }
+                val target = if (ev.actionMasked == MotionEvent.ACTION_UP && kotlin.math.abs(dx) > w * 0.22f) {
+                    if (dx < 0) list.getOrNull(idx + 1) else list.getOrNull(idx - 1)
+                } else null
+                val views = abSwipeViews()
+                abAnimating = true
+                if (target == null) {
+                    views.forEach { it.animate().translationX(0f).alpha(1f).setDuration(180).start() }
+                    views.firstOrNull()?.postDelayed({ abAnimating = false; updateSwipeRefreshEnabledAfterSwipe() }, 190)
+                } else {
+                    val out = if (dx < 0) -w else w
+                    views.forEach { it.animate().translationX(out).alpha(0f).setDuration(140).start() }
+                    views.firstOrNull()?.postDelayed({
+                        tabManager.switchToTab(target)
+                        views.forEach { it.translationX = -out; it.alpha = 0f }
+                        views.forEach { it.animate().translationX(0f).alpha(1f).setDuration(200).setInterpolator(android.view.animation.DecelerateInterpolator()).start() }
+                        views.firstOrNull()?.postDelayed({ abAnimating = false; updateSwipeRefreshEnabledAfterSwipe() }, 210)
+                    }, 150)
+                }
+                return true
+            }
+        }
+        return abState == 2
+    }
+
+    private fun updateSwipeRefreshEnabledAfterSwipe() {
+        val wv = tabManager.getActiveWebView()
+        binding.swipeRefreshLayout.isEnabled = preferences.isPullToRefreshEnabled && (wv?.isDevToolsExpanded != true) && binding.homeLayout.root.visibility != View.VISIBLE
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (handleAddressBarSwipe(ev)) return true
         if (ev.actionMasked == MotionEvent.ACTION_DOWN && ::pipController.isInitialized) {
             pipController.onFullscreenUserInteraction()
         }
@@ -248,6 +334,7 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
             ptrGestureStartedAtTop = false
             ptrDisarmedForGesture = false
             binding.swipeRefreshLayout.isEnabled = preferences.isPullToRefreshEnabled && (wv?.isDevToolsExpanded != true) && binding.homeLayout.root.visibility != View.VISIBLE
+            settleSwipeRefreshSoon()
         }
         return super.dispatchTouchEvent(ev)
     }
@@ -986,6 +1073,21 @@ class MainActivity : AppCompatActivity(), TabActionCallback {
             browserViewModel.refreshPreferences()
         }
         binding.topBar.post { updateSwipeRefreshOffset() }
+    }
+
+    // A pull that was released (or cancelled by a page that took over the gesture) must never leave the refresh circle hanging over the
+    // page: a moment after the finger is up, when no refresh is running and no finger is down, the layout is reset (the circle goes away).
+    private fun settleSwipeRefreshSoon() {
+        binding.swipeRefreshLayout.removeCallbacks(settleSwipeRefreshRunnable)
+        binding.swipeRefreshLayout.postDelayed(settleSwipeRefreshRunnable, 1100L)
+    }
+    private val settleSwipeRefreshRunnable = Runnable {
+        val l = binding.swipeRefreshLayout
+        if (!l.isRefreshing && !ptrIsInTouchMove) {
+            val on = l.isEnabled
+            l.isEnabled = false   // SwipeRefreshLayout.setEnabled(false) calls reset(): hides the circle and puts it back at its start offset
+            l.isEnabled = on
+        }
     }
 
     fun updateSwipeRefreshOffset() {

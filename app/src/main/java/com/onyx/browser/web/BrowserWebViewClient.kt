@@ -529,6 +529,15 @@ open class BrowserWebViewClient(
 
         val reqUri = request.url ?: return null
 
+        // A bot-check widget is being loaded: its frame needs third-party cookies / storage on this page (else "Verification failed")
+        try {
+            val rh = (reqUri.host ?: "").lowercase()
+            if (rh == "challenges.cloudflare.com" || rh.endsWith(".hcaptcha.com") || rh == "hcaptcha.com" ||
+                (rh.endsWith("google.com") && (reqUri.path ?: "").startsWith("/recaptcha")) || rh == "www.recaptcha.net" || rh.endsWith(".arkoselabs.com")) {
+                (view as? BrowserWebView)?.noteCaptchaHost()
+            }
+        } catch (_: Throwable) {}
+
         // 0. Secure Local Asset Isolation via WebViewAssetLoader (HTTPS virtual origins)
         val virtualAssetResponse = LocalFileLoader.interceptVirtualAsset(context, reqUri)
         if (virtualAssetResponse != null) {
@@ -1163,6 +1172,7 @@ open class BrowserWebViewClient(
         }
         val onyxWv = view as? BrowserWebView
         onyxWv?.registerAutomationBridges()
+        if (onyxWv != null && onyxWv.captchaHostSeen) { onyxWv.captchaHostSeen = false; onyxWv.applyCookieSettings() }
         if (onyxWv?.isLoadingSyntheticPage == true) {
             // This onPageStarted event was triggered by loading the synthetic error page.
             // Reset the flag but preserve currentSyntheticState and lastFailingUrl.

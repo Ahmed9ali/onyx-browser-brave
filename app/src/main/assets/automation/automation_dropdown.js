@@ -288,7 +288,7 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
   const GENERIC_MAX = 40;
   function isShort(info, pickerType) {
     // "Select" / "Choose..." heading rows are not values
-    const ph = info.rows.filter(function (r) { try { return PLACEHOLDER_RX.test(rowText(r)); } catch (_) { return false; } }).length;
+    const ph = info.rows.filter(function (r) { try { const t0 = rowText(r); return !String(t0 || "").trim() || PLACEHOLDER_RX.test(t0); } catch (_) { return false; } }).length;
     const n = Math.max(info.rows.length, info.count || 0) - ph;
     if (n < 2) return false;
     try {
