@@ -2068,20 +2068,27 @@ object AutomationEngine {
         if (byType != null) return byType
         val old = step.displayLabel.removePrefix("Choose ").removeSuffix(" Input").trim()
         fun clean(x: String) = x.replace(Regex("^(select|choose|pick)\\s+", RegexOption.IGNORE_CASE), "").trim()
-        val cand = clean(choiceLabel(obj, chosen))
+        val cand = clean(choiceLabel(obj, chosen, true))
         if (cand.isNotBlank() && cand != "dropdown" && !cand.equals(chosen, true)) return cand
         val o = clean(old)
         return if (o.isNotBlank() && !o.equals(chosen, true) && o != "Element" && o != "Button") o else "dropdown"
     }
 
     /** "Expertise Beginner Intermediate Expert" (a drop-down's whole text) -> "Expertise". */
-    private fun choiceLabel(obj: JSONObject, chosen: String): String {
+    private fun choiceLabel(obj: JSONObject, chosen: String, full: Boolean = false): String {
         var l = obj.optString("displayLabel", "").replace(Regex("([a-z])([A-Z])"), "$1 $2").replace(Regex("[_-]+"), " ").trim()
         if (chosen.isNotBlank()) {
             val idx = l.indexOf(chosen, ignoreCase = true)
             if (idx > 1) l = l.substring(0, idx).trim()
         }
-        if (l.length > 32 || l.isBlank() || l == "Element") {
+        l = l.replace(Regex("[\\s*:?]+$"), "")
+        if (full && l.isNotBlank() && l != "Element") return l.take(60)
+        if (l.length > 32) {
+            // a whole question ("What is your current flying solution?"): shorten it, never swap it for an unrelated attribute ("text")
+            val cut = l.take(30).let { c -> if (c.contains(' ')) c.substringBeforeLast(' ') else c }
+            l = cut.trim() + "…"
+        }
+        if (l.isBlank() || l == "Element") {
             l = listOf(obj.optString("ariaLabel"), obj.optString("placeholder"), obj.optString("name").replace(Regex("[_\\-\\[\\]]+"), " "))
                 .map { it.trim() }.firstOrNull { it.isNotBlank() && it.length <= 32 } ?: "dropdown"
         }

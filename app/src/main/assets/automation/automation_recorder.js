@@ -71,6 +71,28 @@
     } catch (_) {}
   }
 
+  // Shadow roots made with mode "closed" cannot be reached from outside (el.shadowRoot is null, and a tap inside is reported as a tap on the
+  // host). A document-start script sees them being made: keep each root, so taps inside can be recorded and fields inside can be filled.
+  // (a Proxy keeps attachShadow looking native)
+  try {
+    if (!g.__ddgShadow) {
+      const SH = { map: new WeakMap(), closed: new WeakSet(), roots: [], onRoot: null };
+      g.__ddgShadow = SH;
+      const origAttach = Element.prototype.attachShadow;
+      if (origAttach) {
+        Element.prototype.attachShadow = new Proxy(origAttach, {
+          apply: function (target, thisArg, args) {
+            const root = Reflect.apply(target, thisArg, args);
+            try {
+              SH.map.set(thisArg, root);
+              if (args[0] && args[0].mode === "closed") { SH.closed.add(thisArg); SH.roots.push(root); if (SH.onRoot) SH.onRoot(root); }
+            } catch (_) {}
+            return root;
+          }
+        });
+      }
+    }
+  } catch (_) {}
   // v27: remember which elements the PAGE gave a click handler (addEventListener). Icons wrapped in a plain div with a
   // JS handler have no tag, role or cursor that says "button"; this is the only reliable sign.
   try {
@@ -615,7 +637,9 @@
   function selectIsDial(el) {
     try {
       const o = el.options; if (!o || o.length < 4) return false;
-      let n = 0; for (let i = 0; i < o.length; i++) if (/\+\s?\d{1,4}\b/.test(o[i].text || o[i].label || "") || /^\+?\d{1,4}$/.test(o[i].value || "")) n++;
+      let n = 0; for (let i = 0; i < o.length; i++) if (/\+\s?\d{1,4}\b/.test(o[i].text || o[i].label || "") ||
+        // a plain number is a dial code only when the option also names a country ("Egypt" = 20); "10 / 20 / 50" per page is not
+        (/^\+?\d{1,4}$/.test(o[i].value || "") && /\p{L}{3,}/u.test(o[i].text || o[i].label || ""))) n++;
       return n >= Math.max(3, o.length * 0.5);
     } catch (_) { return false; }
   }
@@ -1511,6 +1535,9 @@
         }
       }
 
+      // a value of a long list of countries / codes / currencies whose session is gone: not a step
+      if (!SESSION && path[0] && DD.dataListRow && DD.dataListRow(path[0])) { ignore("IGNORED (" + src + "): a value of a long list of countries / codes / currencies", path[0]); return; }
+
       let wheel = null;
       try { wheel = wheelDetect(path, e); } catch (_) {}
       let actual = wheel ? wheel.col : resolveTarget(path);
@@ -1779,13 +1806,32 @@
   const processed = new WeakSet();
   const HANDLERS = {};
 
+  const ROOT_EVENTS = /^(touchstart|touchend|touchmove|pointerdown|pointerup|click|focusin)$/;
   function on(type, fn, opts) {
     window.addEventListener(type, fn, opts);
     S.listeners.push([type, fn, opts]);
+    try { if (ROOT_EVENTS.test(type) && g.__ddgShadow) g.__ddgShadow.roots.forEach(function (r) { r.addEventListener(type, fn, opts); }); } catch (_) {}
+  }
+  // a closed shadow root made after the listeners were set: give it the same listeners (its inner taps are invisible from the window)
+  try {
+    if (g.__ddgShadow) g.__ddgShadow.onRoot = function (root) {
+      try { S.listeners.forEach(function (l) { if (ROOT_EVENTS.test(l[0])) root.addEventListener(l[0], l[1], l[2]); }); } catch (_) {}
+    };
+  } catch (_) {}
+  // the window-level listener sees only the host of a closed root: leave that tap to the listener inside the root, which sees the real target
+  function inClosedRoot(e) {
+    try {
+      const C = g.__ddgShadow && g.__ddgShadow.closed; if (!C) return false;
+      const p = e.composedPath && e.composedPath();
+      if (!p || e.currentTarget !== window) return false;
+      for (let i = 0; i < p.length; i++) if (C.has(p[i])) return true;
+    } catch (_) {}
+    return false;
   }
 
   function track(type, fn) {
     const h = function (e) {
+      if (inClosedRoot(e)) return;
       if (type === "click" || type === "pointerup" || type === "touchend") S.seen = (S.seen || 0) + 1;
       if (processed.has(e)) return;
       processed.add(e);

@@ -217,11 +217,85 @@ test("a custom tick box (a span with role=checkbox) beside the words 'I agree to
   await fin(p, sim, ["termscheckbox"]);
   need(sim.steps[0].label && /agree|terms/i.test(sim.steps[0].label), "label: " + sim.steps[0].label);
 });
-test("custom list of 10 values = choice; 11 values = stays a field; 5 values WITH a search box = stays a field", async ({ open, sim }) => {
+// ---- v27: the real select2 widget (testmuai): single with search, multiple with search, with disabled options
+test("select2: single list of 10 countries with a search box is a CHOICE, not 'Country Input'", async ({ open, sim }) => {
+  const p = await open("select2page.html");
+  await p.tap("#country + .select2 .select2-selection"); await p.wait(400);
+  await p.tap(".select2-results__option:has-text('Japan')"); await p.wait(500);
+  const shown = await p.page.evaluate(() => document.getElementById("country").value);
+  await fin(p, sim, ["choice=" + shown]);
+});
+test("select2: multiple list of 50 states: ONE multi-choice holding every pick (not a state field, not a replaced single choice)", async ({ open, sim }) => {
+  const p = await open("select2page.html");
+  await p.tap("#states + .select2 .select2-selection"); await p.wait(500);
+  await p.tap(".select2-results__option:has-text('Washington')"); await p.wait(600);
+  if (!(await p.page.locator(".select2-results__option").count())) await p.tap("#states + .select2 .select2-selection");
+  await p.tap(".select2-results__option:has-text('West Virginia')"); await p.wait(600);
+  if (!(await p.page.locator(".select2-results__option").count())) await p.tap("#states + .select2 .select2-selection");
+  await p.tap(".select2-results__option:has-text('Wyoming')"); await p.wait(700);
+  await fin(p, sim, ["choice=Washington\u2016West Virginia\u2016Wyoming"]);
+});
+test("select2: a list with disabled options is a CHOICE and is recorded", async ({ open, sim }) => {
+  const p = await open("select2page.html");
+  await p.tap("#dis + .select2 .select2-selection"); await p.wait(400);
+  await p.tap(".select2-results__option:has-text('Palau')"); await p.wait(500);
+  await fin(p, sim, ["choice=Palau"]);
+});
+test("zomato: country-code list inside an iframe (rows: flag + name + code): picking a row adds NOTHING (one countryCode step)", async ({ open, sim }) => {
+  const p = await open("zomatoframe.html");
+  await p.wait(700);
+  const fr = p.page.frames().find(x => x.url().includes("zomatoinner.html"));
+  await p.tap("#sel", fr); await p.wait(500);
+  await p.tap(".row:has-text('Angola') .n", fr); await p.wait(700);
+  await fin(p, sim, ["countryCode"]);
+});
+test("nerdwallet: a full-page list of 'Country (+code)' rows that replaces the form: the row tap adds NOTHING (one countryCode step, then the phone box)", async ({ open, sim }) => {
+  const p = await open("nwpage.html");
+  await p.tap("#op"); await p.wait(700);
+  await p.tap("li:nth-child(7) button"); await p.wait(700);
+  await p.tap("#ph"); await p.page.keyboard.type("5551234"); await p.wait(500);
+  await fin(p, sim, ["countryCode", "phone"]);
+});
+test("nerdwallet with a client-side route change (URL changes, same document): still one countryCode step", async ({ open, sim }) => {
+  const p = await open("nwpage.html?route=1");
+  await p.tap("#op"); await p.wait(900);
+  await p.tap("li:nth-child(7) button"); await p.wait(900);
+  await p.tap("#ph"); await p.page.keyboard.type("5551234"); await p.wait(500);
+  await fin(p, sim, ["countryCode", "phone"]);
+});
+test("flyxo: a custom drop-down of 14 answers (not countries / codes) is a CHOICE named by its question", async ({ open, sim }) => {
+  const p = await open("flyxo14.html");
+  await p.tap("#c"); await p.wait(500);
+  await p.tap("#l div:has-text('Robb Report')"); await p.wait(600);
+  await fin(p, sim, ["choice=Robb Report"]);
+});
+test("expandingtesting: a select of 10 / 20 / 50 / 100 (elements per page) is a choice, never a country code", async ({ open, sim }) => {
+  const p = await open("perpage.html");
+  await p.tap("#pp"); await p.page.selectOption("#pp", "20"); await p.wait(500);
+  await fin(p, sim, ["choice=20"]);
+});
+test("letcode shadow DOM: an open root, with a CLOSED root inside it, with another CLOSED root inside that: all three fields are recorded", async ({ open, sim }) => {
+  const p = await open("closedshadow.html");
+  // a real finger at the position of each field (the roots are closed, so the page cannot be asked for them)
+  const pos = await p.page.evaluate(() => { const out = []; const hosts = [document.getElementById("a")]; const walk = (h) => { const r = h.shadowRoot || window.__ddgShadow.map.get(h); if (!r) return; r.querySelectorAll("input").forEach((i) => { const b = i.getBoundingClientRect(); out.push([b.x + b.width / 2, b.y + b.height / 2]); }); const inner = r.getElementById("inner"); if (inner) walk(inner); }; walk(hosts[0]); return out; });
+  need(pos.length === 3, "positions: " + JSON.stringify(pos));
+  for (const [x, y] of pos) { await p.page.touchscreen.tap(x, y); await p.wait(500); await p.page.keyboard.type("ab"); await p.wait(400); }
+  await fin(p, sim, ["firstName", "lastName", "email"]);
+});
+test("replay into a CLOSED shadow root (host chain ' >>> ')", async ({ open }) => {
+  const p = await open("closedshadow.html", { exec: true });
+  const r = await p.exec("fill", { cssSelector: "#a >>> #inner >>> #inner >>> #email", css: "#a >>> #inner >>> #inner >>> #email", fieldType: "email", wanted: "q@w.er", tag: "input", name: "email" });
+  need(r.ok, JSON.stringify(r));
+  const v = await p.page.evaluate(() => { const r1 = document.getElementById("a").shadowRoot, r2 = window.__ddgShadow.map.get(r1.getElementById("inner")), r3 = window.__ddgShadow.map.get(r2.getElementById("inner")); return r3.getElementById("email").value; });
+  need(v === "q@w.er", "value: " + v);
+  await p.close();
+});
+test("custom list: 10 and 14-ish plain answers = choice, 60 plain values = field, 5 values WITH a search box = choice (v27)", async ({ open, sim }) => {
   let p = await open("list10.html"); await p.tap("#t"); await p.tap("text=Option4"); await p.wait(800); const a = sim.summary(); await p.close(); sim.reset();
   p = await open("list11.html"); await p.tap("#t"); await p.tap("text=Option4"); await p.wait(800); const b = sim.summary(); await p.close(); sim.reset();
+  p = await open("list60.html"); await p.tap("#t"); await p.tap("text=Option4"); await p.wait(800); const d = sim.summary(); await p.close(); sim.reset();
   p = await open("searchlist.html"); await p.tap("#t"); await p.tap("text=Option2"); await p.wait(800); const c = sim.summary(); await p.close();
-  if (a.join() !== "choice=Option4" || b.join() === "choice=Option4" || c.join() === "choice=Option2") throw new Error("10 -> " + a + " | 11 -> " + b + " | search -> " + c);
+  if (a.join() !== "choice=Option4" || b.join() !== "choice=Option4" || d.join() === "choice=Option4" || c.join() !== "choice=Option2") throw new Error("10 -> " + a + " | 11 -> " + b + " | 60 -> " + d + " | search -> " + c);
 });
 // ---- things that are NOT dropdowns
 test("smshubs: hamburger menu with links: click the menu, click Sign up", async ({ open, sim }) => {

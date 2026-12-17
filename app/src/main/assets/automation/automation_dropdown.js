@@ -276,14 +276,28 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
       // not a floating layer: the view was REPLACED. That is a list page only when a picker opened it (its type, or what its rows are made of:
       // countries, dial codes, currencies); a "Next" that moved on to a screen of pills / links is just a click
       if (!ctx.page && !real && !pickerLike(host, ctx.pickerType) && !PICKER_TYPES.test(info.type || "")) return why("the view was replaced by ordinary content, not a list of values");
-      info.short = isShort(info);
+      info.short = isShort(info, ctx.pickerType);
       return info;
     } catch (e) { return why("error " + e); }
   }
-  // 10 values or fewer, all visible without scrolling, no search box
-  function isShort(info) {
-    const n = Math.max(info.rows.length, info.count || 0);
-    return n >= 2 && n <= MAX_CHOICE && !info.scroll && !info.search;
+  // A SHORT list is a choice (the pick is remembered); a LONG list is a field (its value comes from My Data).
+  //  - 10 values or fewer that are all in the page: short, even with a search box or a scroll bar (a select2 of 10 countries)
+  //  - 11..GENERIC_MAX values that are NOT data (not countries / codes / states / cities / currencies): short too - "How did you hear
+  //    about us?" with 14 answers has no field in My Data to come from. A search box means the page itself treats it as long.
+  //  - a list of data (countries...) with more than 10 values, or a virtual list that holds more rows than it has drawn: long
+  const GENERIC_MAX = 40;
+  function isShort(info, pickerType) {
+    // "Select" / "Choose..." heading rows are not values
+    const ph = info.rows.filter(function (r) { try { return PLACEHOLDER_RX.test(rowText(r)); } catch (_) { return false; } }).length;
+    const n = Math.max(info.rows.length, info.count || 0) - ph;
+    if (n < 2) return false;
+    try {
+      const r0 = info.rows[0], set = r0 && r0.getAttribute && parseInt(r0.getAttribute("aria-setsize") || "0", 10);
+      if (set && set > n) return false;
+    } catch (_) {}
+    if (n <= MAX_CHOICE) return true;
+    const typed = !!info.type || /^(country|countryCode|state|city|currency)$/.test(String(pickerType || ""));
+    return !typed && n <= GENERIC_MAX && !info.search;
   }
   // the smallest qualifying popup that contains el (a tap that arrives before the observer has looked)
   function popupContaining(el, ctx) {
@@ -346,7 +360,11 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
           const t = rowText(c); if (!t || t.length > 90) return false;
           return !c.querySelector("input:not([type=checkbox]):not([type=radio]),textarea,select");
         });
-        if (sibs.length >= (pickerLike(host, o.type) ? 2 : 3) && sibs.indexOf(q) >= 0) { row = q; rows = sibs; break; }
+        if (sibs.length >= (pickerLike(host, o.type) ? 2 : 3) && sibs.indexOf(q) >= 0) {
+          // the name and the code INSIDE a row are two siblings too: keep climbing for the group of real rows (3 or more)
+          if (!row) { row = q; rows = sibs; }
+          if (sibs.length >= 3) { row = q; rows = sibs; break; }
+        }
       }
       if (!row) return null;
       const par = row.parentElement;
@@ -354,7 +372,9 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
       const hostLive = !!(host && host.isConnected && visible(host));
       const pageList = !!host && pickerLike(host, o.type) && (!hostLive || (o.startHref && location.href !== o.startHref));
       // a screen-wide block of fields is never a list: only a floating layer or the list page of a picker is
-      if (!(floating || pageList)) return null;
+      // ... or a list of what the control picks: rows that are countries / dial codes / currencies for a control of that very type
+      const lt = listType(rows), typedList = !!lt && !!o.type && lt === o.type && rows.length >= 5 && hostLive;
+      if (!(floating || pageList || typedList)) return null;
       if (floating && host && (floating === host || floating.contains(host)) && hostLive) return null;
       if (floating && floating.closest("[role=menu],nav")) return null;
       if (rows.some(function (r) { return (r.getAttribute("role") || "") === "menuitem"; })) return null;
@@ -370,9 +390,33 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
       }
       const root = floating || par;
       const info = { root: root, rows: rows, count: rows.length, scroll: scrolls(root, rows), search: searchIn(root, host), type: listType(rows) };
-      info.short = isShort(info);
+      info.short = isShort(info, o.type);
       return info;
     } catch (_) { return null; }
+  }
+  // A tap on one value of a long list of DATA (8 or more rows that are countries, dial codes or currencies, none of them a link to another
+  // page, none holding a field): a value of a list, never a step of its own - even when the session that opened the list was lost
+  // (a page that reloaded, a list that came very late). Returns the rows, or null.
+  function dataListRow(el) {
+    try {
+      for (let q = el, d = 0; q && d < 8 && q !== document.body && q !== document.documentElement; d++, q = q.parentElement) {
+        const par = q.parentElement; if (!par) break;
+        const sibs = Array.prototype.filter.call(par.children, function (c) {
+          if (c.tagName !== q.tagName || !visible(c)) return false;
+          const t = rowText(c); if (!t || t.length > 90) return false;
+          return !c.querySelector("input:not([type=checkbox]):not([type=radio]),textarea,select");
+        });
+        if (sibs.length < 3 || sibs.indexOf(q) < 0) continue;
+        let n = Math.max(sibs.length, 0);
+        try { const cnt = Array.prototype.filter.call(par.children, function (c) { return c.tagName === q.tagName; }).length; if (cnt > n) n = cnt; } catch (_) {}
+        if (n < 8) continue;
+        const t = listType(sibs);
+        if (t !== "country" && t !== "countryCode" && t !== "currency") continue;
+        if (sibs.filter(isRealLink).length / sibs.length >= 0.5) return null;
+        return sibs;
+      }
+    } catch (_) {}
+    return null;
   }
   // Does the control hold SEVERAL values at once (tags / ticks) rather than the last one? Looked at after a second, different pick.
   function multiEvidence(info, host, prev, cur) {
@@ -401,7 +445,7 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
     this.startHref = location.href; this.timers = []; this.obs = null; this.dead = false;
     const self = this;
     const ctx = this.ctx = { host: o.host, pickerType: o.type, log: o.log, page: !!o.page };
-    if (o.native) { this.state = "open"; this.info = nativeInfo(o.host); this._native(); return; }
+    if (o.native) { this.state = "open"; this.info = nativeInfo(o.host, o.type); this._native(); return; }
     this._probe = function () { if (!self.dead) self.probe(); };
     try { this.obs = new MutationObserver(function () { clearTimeout(self._deb); self._deb = setTimeout(self._probe, 60); }); this.obs.observe(document.documentElement || document, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class", "hidden", "aria-hidden", "aria-expanded", "open"] }); } catch (_) {}
     [0, 120, 450, 1100].forEach(function (ms) { self.timers.push(setTimeout(self._probe, ms)); });
@@ -460,7 +504,7 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
         if (!vals.length) return;
         const joined = vals.join(SEP);
         if (joined === lastSent) return; lastSent = joined; self.picks.push(joined);
-        const infoM = nativeInfo(sel);
+        const infoM = nativeInfo(sel, self.o.type);
         if (infoM.short) self.o.onResolve({ mode: "choice", value: joined, values: vals, info: infoM });
         return;
       }
@@ -469,7 +513,7 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
       const t = String(o.text || o.label || o.value || "").replace(/\s+/g, " ").trim();
       if (!t || o.value === "" || PLACEHOLDER_RX.test(t)) return;
       if (t === lastSent) return; lastSent = t; self.picks.push(t);
-      const info = nativeInfo(sel);
+      const info = nativeInfo(sel, self.o.type);
       if (info.short) self.o.onResolve({ mode: "choice", value: t, info: info });
     };
     const onWin = function () { setTimeout(read, 250); };
@@ -547,42 +591,56 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
   };
   // ONE pick. A single-pick control keeps only the last value (a new pick REPLACES it). A multi-pick control (tags, ticks, aria-multiselectable)
   // keeps every value: a new pick is ADDED, and picking a value again takes it away. Never a new step, whatever the kind.
+  // What one control has been given so far, across sessions: a list that CLOSES after every pick (select2 multiple) starts a new session
+  // for each pick, so "the control now shows both values" has to be judged against the picks of the earlier sessions.
+  const HOSTMEMO = new WeakMap();
+  Session.prototype._memo = function () {
+    let e = HOSTMEMO.get(this.host);
+    if (!e) { e = { picks: [], multi: false }; try { HOSTMEMO.set(this.host, e); } catch (_) {} }
+    return e;
+  };
   Session.prototype._pick = function (t, info, row) {
-    const self = this, emit = function (list) { self.o.onResolve({ mode: "choice", value: list.join(SEP), values: list.slice(), info: info }); };
-    const prev = this.last; this.last = t;
+    const self = this, E = this._memo(), emit = function (list) { E.picks = list.slice(); self.o.onResolve({ mode: "choice", value: list.join(SEP), values: list.slice(), info: info }); };
+    const prev = this.last || (E.picks.length ? E.picks[E.picks.length - 1] : ""); this.last = t;
     const has = function (list, v) { return list.some(function (x) { return norm(x) === norm(v); }); };
+    if (E.multi && !this.multi) { this.multi = true; this.sel = E.picks.slice(); }
     if (this.multi) {
       if (has(this.sel, t)) this.sel = this.sel.filter(function (x) { return norm(x) !== norm(t); });
       else this.sel.push(t);
       if (this.sel.length) emit(this.sel);
       return;
     }
+    const before = E.picks.concat(this.picks).filter(function (x, i, a) { return a.indexOf(x) === i && norm(x) !== norm(t); });
     this.sel = [t];
     emit(this.sel);   // single pick: exactly what it always did
     const structural = multiEvidence(info, this.host, "", "");
-    if (structural) { this.multi = true; return; }
+    if (structural) { this.multi = true; E.multi = true; return; }
     if (prev && norm(prev) !== norm(t)) {
-      const before = this.picks.filter(function (x, i, a) { return a.indexOf(x) === i; });
-      this.timers.push(setTimeout(function () {
-        if (self.dead || self.multi) return;
-        if (multiEvidence(self.info || info, self.host, prev, t)) { self.multi = true; self.sel = before.slice(); emit(self.sel); self.log("multi-pick control: values " + self.sel.join(" + ")); }
-      }, 300));
+      // not tied to this session: the list may close the moment the pick is made
+      setTimeout(function () {
+        if (self.multi || E.multi) return;
+        if (multiEvidence(self.info || info, self.host, prev, t)) { self.multi = true; E.multi = true; self.sel = before.concat([t]); emit(self.sel); self.log("multi-pick control: values " + self.sel.join(" + ")); }
+      }, 300);
     }
   };
   // a long list: nothing is recorded for ONE pick. If a SECOND, different pick leaves BOTH values in the control (tags, "Alabama, Alaska"),
   // the control takes several values: from then on it is a multi-choice that holds all the picks.
   Session.prototype._longPick = function (t, info) {
-    const self = this, prev = this.lastLong; this.lastLong = t;
+    const self = this, E = this._memo();
+    const has = function (v) { return E.picks.some(function (x) { return norm(x) === norm(v); }); };
+    const prev = E.picks.length ? E.picks[E.picks.length - 1] : ""; this.lastLong = t;
+    if (!has(t)) E.picks.push(t);
+    const emitAll = function () { self.o.onResolve({ mode: "choice", value: E.picks.join(SEP), values: E.picks.slice(), info: self.info || info }); };
+    if (E.multi) { this.multi = true; this.sel = E.picks.slice(); emitAll(); return; }
     if (!prev || norm(prev) === norm(t)) return;
-    const seen = this.picks.filter(function (x, i, a) { return a.indexOf(x) === i; });
-    this.timers.push(setTimeout(function () {
-      if (self.dead || self.multi) return;
+    setTimeout(function () {
+      if (E.multi) return;
       if (multiEvidence(self.info || info, self.host, prev, t)) {
-        self.multi = true; self.sel = seen.slice();
+        E.multi = true; self.multi = true; self.sel = E.picks.slice();
         self.log("multi-pick control (long list): values " + self.sel.join(" + "));
-        self.o.onResolve({ mode: "choice", value: self.sel.join(SEP), values: self.sel.slice(), info: self.info || info });
+        emitAll();
       }
-    }, 350));
+    }, 350);
   };
   Session.prototype.end = function (reason) {
     if (this.dead) return; this.dead = true;
@@ -592,10 +650,11 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
     this.log("session end (" + reason + ") picks=" + this.picks.length);
     if (this.o.onEnd) this.o.onEnd(reason, this.state === "open" || this.picks.length > 0);
   };
-  function nativeInfo(sel) {
+  function nativeInfo(sel, pickerType) {
     const opts = Array.prototype.filter.call(sel.options || [], function (o) { const t = String(o.text || o.label || "").trim(); return t && o.value !== "" && !PLACEHOLDER_RX.test(t); });
     const info = { root: sel, rows: opts, count: opts.length, scroll: false, search: null, type: "" };
-    info.short = opts.length >= 1 && opts.length <= MAX_CHOICE;
+    info.type = listType(opts);
+    info.short = opts.length >= 1 && (opts.length <= MAX_CHOICE || isShort(info, pickerType));
     return info;
   }
 
@@ -623,7 +682,7 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
   }
 
   g.__ddgDD = {
-    MAX_CHOICE: MAX_CHOICE, textOf: textOf, rowText: rowText, norm: norm, visible: visible, tokensOf: tokensOf, dateRow: dateRow, isRealLink: isRealLink, isTextBox: isTextBox,
+    MAX_CHOICE: MAX_CHOICE, dataListRow: dataListRow, textOf: textOf, rowText: rowText, norm: norm, visible: visible, tokensOf: tokensOf, dateRow: dateRow, isRealLink: isRealLink, isTextBox: isTextBox,
     PLACEHOLDER_RX: PLACEHOLDER_RX, SEARCHY: SEARCHY, controlOf: controlOf, isCandidate: isCandidate, valueOf: valueOf, rowsOf: rowsOf, listType: listType,
     popupInfo: popupInfo, isShort: isShort, scanPopups: scanPopups, popupContaining: popupContaining, nativeInfo: nativeInfo,
     Session: Session, SEP: SEP, listAround: listAround, multiEvidence: multiEvidence, waitPopup: waitPopup, findRow: findRow, searchIn: searchIn, COUNTRY_NAMES: COUNTRY_NAMES_SET,

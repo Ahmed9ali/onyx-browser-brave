@@ -37,6 +37,29 @@
   var g = globalThis;
   if (g.__ddgExec) return;
 
+  // Shadow roots made with mode "closed" cannot be reached from outside (el.shadowRoot is null, and a tap inside is reported as a tap on the
+  // host). A document-start script sees them being made: keep each root, so taps inside can be recorded and fields inside can be filled.
+  // (a Proxy keeps attachShadow looking native)
+  try {
+    if (!g.__ddgShadow) {
+      var SH = { map: new WeakMap(), closed: new WeakSet(), roots: [], onRoot: null };
+      g.__ddgShadow = SH;
+      var origAttach = Element.prototype.attachShadow;
+      if (origAttach) {
+        Element.prototype.attachShadow = new Proxy(origAttach, {
+          apply: function (target, thisArg, args) {
+            var root = Reflect.apply(target, thisArg, args);
+            try {
+              SH.map.set(thisArg, root);
+              if (args[0] && args[0].mode === "closed") { SH.closed.add(thisArg); SH.roots.push(root); if (SH.onRoot) SH.onRoot(root); }
+            } catch (_) {}
+            return root;
+          }
+        });
+      }
+    }
+  } catch (_) {}
+
   var IS_TOP = true;
   try { IS_TOP = window.top === window; } catch (_) { IS_TOP = false; }
 
@@ -72,6 +95,7 @@
   }
 
   // querySelectorAll that also walks open shadow roots
+  function shadowOf(el) { try { return el.shadowRoot || (g.__ddgShadow && g.__ddgShadow.map.get(el)) || null; } catch (_) { return null; } }
   function deepAll(selector, root, out, depth) {
     root = root || document; out = out || []; depth = depth || 0;
     try { var list = root.querySelectorAll(selector); for (var i = 0; i < list.length; i++) out.push(list[i]); } catch (_) {}
@@ -79,7 +103,7 @@
     var all;
     try { all = root.querySelectorAll("*"); } catch (_) { return out; }
     var n = Math.min(all.length, 6000);
-    for (var k = 0; k < n; k++) { if (all[k].shadowRoot) deepAll(selector, all[k].shadowRoot, out, depth + 1); }
+    for (var k = 0; k < n; k++) { var sr = shadowOf(all[k]); if (sr) deepAll(selector, sr, out, depth + 1); }
     return out;
   }
 
@@ -263,7 +287,7 @@
       if (!root || !root.querySelector) return null;
       el = root.querySelector(parts[i]);
       if (!el) return null;
-      root = el.shadowRoot || null;
+      root = shadowOf(el);
     }
     return el;
   }
@@ -675,6 +699,15 @@
   function settled(p, found, box, sig0) {
     var live = findElement(p);
     if (live && valueMatches(text(live) || live.value || "", p, true)) return true;
+    // a search / combobox input is empty by design: the chosen value is drawn NEXT to it (react-select's single value, a chip row).
+    // Read the control around it - only when it is small, so an open menu (all the options) never counts as "the value"
+    try {
+      for (var q = live && live.parentElement, d = 0; q && d < 3; d++, q = q.parentElement) {
+        var ct = String(q.innerText || q.textContent || "").replace(/\s+/g, " ").trim();
+        if (ct.length > 60) break;
+        if (ct && valueMatches(ct, p, true)) return true;
+      }
+    } catch (_) {}
     if (!found.isConnected || !visible(found)) {
       // the row is gone: that is a pick only if the list closed. A long list that redraws its rows while it moves is still open.
       if (box && box.isConnected && (box.nodeType === 11 || visible(box)) && Array.prototype.filter.call(box.children, function (c) { return isTop(c); }).length >= 3) return false;
@@ -775,7 +808,7 @@
   // element under a point, looking inside open shadow trees
   function deepPoint(x, y) {
     var e = document.elementFromPoint(x, y);
-    for (var i = 0; e && e.shadowRoot && i < 5; i++) { var e2 = e.shadowRoot.elementFromPoint(x, y); if (!e2 || e2 === e) break; e = e2; }
+    for (var i = 0; e && shadowOf(e) && i < 5; i++) { var e2 = shadowOf(e).elementFromPoint(x, y); if (!e2 || e2 === e) break; e = e2; }
     return e;
   }
   function pointSig() {
@@ -823,7 +856,7 @@
     (function walk(n, depth) {
       if (depth > 40 || !n) return;
       var kids = n.children ? Array.prototype.slice.call(n.children) : [];
-      if (n.shadowRoot) kids = kids.concat(Array.prototype.slice.call(n.shadowRoot.children));
+      var nsr = shadowOf(n); if (nsr) kids = kids.concat(Array.prototype.slice.call(nsr.children));
       kids.forEach(function (k) {
         var t = (k.textContent || "").replace(/\s+/g, " ").trim();
         if (t && t.length <= 60 && visible(k)) {
