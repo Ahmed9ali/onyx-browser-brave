@@ -112,16 +112,6 @@ class BrowserWebView @JvmOverloads constructor(
         } catch (_: Throwable) {}
     }
 
-    /** True once this page asked for a bot-check widget (Cloudflare Turnstile, reCAPTCHA, hCaptcha...): those run in a third-party frame
-     *  that needs its own cookies / storage, and fail with "Verification failed" when third-party cookies are blocked. Reset per page. */
-    @Volatile var captchaHostSeen: Boolean = false
-
-    fun noteCaptchaHost() {
-        if (captchaHostSeen) return
-        captchaHostSeen = true
-        try { cookieManager.setAcceptThirdPartyCookies(this, true) } catch (_: Throwable) {}
-    }
-
     fun isWithinOAuthGracePeriod(): Boolean {
         val elapsed = System.currentTimeMillis() - lastOAuthInteractionTimestamp
         // 10 minutes grace — long enough for Facebook checkpoint/confirmation flows
@@ -682,7 +672,7 @@ class BrowserWebView @JvmOverloads constructor(
                 // Enable third-party cookies during active OAuth/auth flows (Facebook, Arkose,
                 // checkpoint confirmation), block them when fully outside any auth session.
                 cookieManager.setAcceptCookie(true)
-                val allow3pIncognito = isPopupTab || isWithinOAuthGracePeriod() || isStreaming || captchaHostSeen
+                val allow3pIncognito = isPopupTab || isWithinOAuthGracePeriod() || isStreaming
                 cookieManager.setAcceptThirdPartyCookies(this, allow3pIncognito)
             } else {
                 val prefs = com.onyx.browser.data.preferences.BrowserPreferences.getInstance(context)
@@ -692,7 +682,7 @@ class BrowserWebView @JvmOverloads constructor(
                     }
                     com.onyx.browser.data.preferences.BrowserPreferences.COOKIE_BLOCK_THIRD_PARTY -> {
                         cookieManager.setAcceptCookie(true)
-                        val allow3p = isPopupTab || isWithinOAuthGracePeriod() || isStreaming || captchaHostSeen
+                        val allow3p = isPopupTab || isWithinOAuthGracePeriod() || isStreaming
                         cookieManager.setAcceptThirdPartyCookies(this, allow3p)
                     }
                     else -> {

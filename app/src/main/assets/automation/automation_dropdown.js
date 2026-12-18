@@ -288,7 +288,7 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
   const GENERIC_MAX = 40;
   function isShort(info, pickerType) {
     // "Select" / "Choose..." heading rows are not values
-    const ph = info.rows.filter(function (r) { try { const t0 = rowText(r); return !String(t0 || "").trim() || PLACEHOLDER_RX.test(t0); } catch (_) { return false; } }).length;
+    const ph = info.rows.filter(function (r) { try { return PLACEHOLDER_RX.test(rowText(r)); } catch (_) { return false; } }).length;
     const n = Math.max(info.rows.length, info.count || 0) - ph;
     if (n < 2) return false;
     try {
@@ -397,7 +397,7 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
   // A tap on one value of a long list of DATA (8 or more rows that are countries, dial codes or currencies, none of them a link to another
   // page, none holding a field): a value of a list, never a step of its own - even when the session that opened the list was lost
   // (a page that reloaded, a list that came very late). Returns the rows, or null.
-  function dataListRow(el, allowLinks) {
+  function dataListRow(el) {
     try {
       for (let q = el, d = 0; q && d < 8 && q !== document.body && q !== document.documentElement; d++, q = q.parentElement) {
         const par = q.parentElement; if (!par) break;
@@ -412,7 +412,7 @@ const COUNTRY_NAMES = new Set("afghanistan,albania,algeria,andorra,angola,argent
         if (n < 8) continue;
         const t = listType(sibs);
         if (t !== "country" && t !== "countryCode" && t !== "currency") continue;
-        if (!allowLinks && sibs.filter(isRealLink).length / sibs.length >= 0.5) return null;
+        if (sibs.filter(isRealLink).length / sibs.length >= 0.5) return null;
         return sibs;
       }
     } catch (_) {}

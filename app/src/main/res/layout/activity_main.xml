@@ -167,13 +167,12 @@
                 <!-- Clear Search Input Button -->
                 <androidx.appcompat.widget.AppCompatImageView
                     android:id="@+id/btnClearUrl"
-                    android:layout_width="40dp"
-                    android:layout_height="match_parent"
-                    android:layout_marginStart="0dp"
+                    android:layout_width="28dp"
+                    android:layout_height="28dp"
+                    android:layout_marginStart="6dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/clear_search"
-                    android:scaleType="fitCenter"
-                    android:padding="9dp"
+                    android:padding="5dp"
                     android:visibility="gone"
                     app:srcCompat="@drawable/ic_close"
                     app:tint="?attr/colorControlNormal" />
@@ -181,13 +180,12 @@
                 <!-- QR Code Scanner Button -->
                 <androidx.appcompat.widget.AppCompatImageView
                     android:id="@+id/btnQrScanner"
-                    android:layout_width="40dp"
-                    android:layout_height="match_parent"
-                    android:layout_marginStart="0dp"
+                    android:layout_width="28dp"
+                    android:layout_height="28dp"
+                    android:layout_marginStart="10dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/qr_scan"
-                    android:scaleType="fitCenter"
-                    android:padding="8dp"
+                    android:padding="5dp"
                     android:visibility="gone"
                     app:srcCompat="@drawable/ic_qr_code"
                     app:tint="?attr/colorControlNormal" />
@@ -195,14 +193,13 @@
                 <!-- Voice Search Button (Mic) -->
                 <androidx.appcompat.widget.AppCompatImageView
                     android:id="@+id/btnVoiceSearch"
-                    android:layout_width="40dp"
-                    android:layout_height="match_parent"
-                    android:layout_marginStart="0dp"
+                    android:layout_width="28dp"
+                    android:layout_height="28dp"
+                    android:layout_marginStart="12dp"
                     android:layout_marginEnd="4dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/voice_search"
-                    android:scaleType="fitCenter"
-                    android:padding="8dp"
+                    android:padding="3dp"
                     android:visibility="gone"
                     app:srcCompat="@drawable/ic_mic"
                     app:tint="?attr/colorControlNormal" />
@@ -210,13 +207,12 @@
                 <!-- Automation (robot) button: opens the automation HUD on the current page -->
                 <androidx.appcompat.widget.AppCompatImageView
                     android:id="@+id/btnAutomation"
-                    android:layout_width="44dp"
-                    android:layout_height="match_parent"
-                    android:layout_marginStart="0dp"
+                    android:layout_width="30dp"
+                    android:layout_height="30dp"
+                    android:layout_marginStart="8dp"
                     android:background="?attr/selectableItemBackgroundBorderless"
                     android:contentDescription="@string/menu_automation"
-                    android:scaleType="fitCenter"
-                    android:padding="9dp"
+                    android:padding="4dp"
                     android:visibility="gone"
                     app:srcCompat="@drawable/ic_automation_24"
                     app:tint="?attr/colorControlNormal" />
